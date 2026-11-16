@@ -1,0 +1,257 @@
+package com.example.augmented_reality.presentation.camera
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.augmented_reality.R
+import com.example.augmented_reality.domain.model.DirectionCapability
+import com.example.augmented_reality.domain.model.EstimationMethod
+import com.example.augmented_reality.domain.model.MatchingStatus
+import com.example.augmented_reality.presentation.overlay.ArOverlay
+import com.example.augmented_reality.presentation.overlay.SubtitleBubble
+import com.example.augmented_reality.presentation.theme.Amber
+import com.example.augmented_reality.presentation.theme.Coral
+import com.example.augmented_reality.presentation.theme.Ink
+
+@Composable
+fun ConversationScreen(
+    onClose: () -> Unit,
+    viewModel: ConversationViewModel = hiltViewModel(),
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val orientation = LocalConfiguration.current.orientation
+    val density = LocalDensity.current
+    var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+    LaunchedEffect(Unit) {
+        if (cameraGranted && micGranted) viewModel.startSession()
+    }
+    LaunchedEffect(previewView, orientation, cameraGranted) {
+        val view = previewView ?: return@LaunchedEffect
+        if (cameraGranted) viewModel.bindCamera(lifecycleOwner, view)
+    }
+    DisposableEffect(lifecycleOwner) {
+        onDispose { viewModel.unbindCamera() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        if (cameraGranted) {
+            AndroidView(
+                factory = { ctx ->
+                    PreviewView(ctx).apply {
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        previewView = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onViewSize(viewModel),
+            ) {
+                val bottomInset = with(density) { 210.dp.toPx() }
+                ArOverlay(
+                    faces = ui.faces,
+                    anchors = ui.anchors,
+                    activeTrackId = ui.match?.trackId,
+                    showTrackIds = ui.settings.debugMode,
+                    fontSizeSp = ui.settings.fontSizeSp,
+                    backgroundAlpha = ui.settings.backgroundAlpha,
+                    bottomInsetPx = bottomInset,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Ink.copy(alpha = 0.88f))
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!cameraGranted || !micGranted) {
+                Text(
+                    stringResource(R.string.permission_body),
+                    color = Coral,
+                )
+            }
+            if (ui.camera.message.isNotBlank() && !ui.camera.running) {
+                Text(ui.camera.message, color = Coral)
+            }
+            if (ui.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL) {
+                Text(
+                    text = ui.audioNote.ifBlank { capabilityText(ui.capability) },
+                    color = Amber,
+                    fontSize = 13.sp,
+                )
+            } else if (ui.direction.geometryAssumed) {
+                Text(
+                    text = ui.audioNote,
+                    color = Amber,
+                    fontSize = 13.sp,
+                )
+            }
+            ui.anchors.filter { it.isGlobal }.forEach { anchor ->
+                SubtitleBubble(
+                    text = anchor.text,
+                    isFinal = anchor.isFinal,
+                    fontSizeSp = ui.settings.fontSizeSp,
+                    backgroundAlpha = ui.settings.backgroundAlpha,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (ui.recognition.recoverable) {
+                Button(onClick = viewModel::retryRecognition) {
+                    Text(stringResource(R.string.retry_recognition))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(statusLine(ui), color = Color.White, fontSize = 14.sp)
+                    Text(speakerLine(ui), color = Color(0xFFB7C3CE), fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onClose,
+                    colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                ) {
+                    Text(stringResource(R.string.end_conversation))
+                }
+            }
+            if (ui.settings.debugMode) {
+                Text(
+                    text = debugText(ui),
+                    color = Color(0xFFD5E2EA),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xCC071018), RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.project_title),
+            color = Color.White,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(16.dp)
+                .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+private fun Modifier.onViewSize(viewModel: ConversationViewModel): Modifier {
+    return this.then(
+        onSizeChanged { size ->
+            viewModel.onViewSize(size.width.toFloat(), size.height.toFloat())
+        },
+    )
+}
+
+private fun capabilityText(capability: DirectionCapability): String = when (capability) {
+    DirectionCapability.UNKNOWN -> "방향 추정 지원 여부를 확인하는 중입니다."
+    DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "다채널 방향 추정"
+    DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL -> "단일 마이크라 화자를 특정하지 않고 일반 자막을 사용합니다."
+    DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS -> "채널이 분리되지 않아 일반 자막을 사용합니다."
+    DirectionCapability.FAILED -> "마이크를 열지 못했습니다. 얼굴 검출과 음성 인식은 가능한 범위에서 유지합니다."
+}
+
+private fun statusLine(ui: ConversationUiState): String {
+    val recognition = ui.recognition.message.ifBlank { "음성 인식 대기" }
+    val direction = if (ui.direction.isValid) {
+        "방위 ${ui.direction.azimuth.toInt()}°"
+    } else {
+        "방향 없음"
+    }
+    return "$recognition · $direction"
+}
+
+private fun speakerLine(ui: ConversationUiState): String {
+    val match = ui.match ?: return "아직 연결할 발화가 없습니다."
+    val who = when (match.matchingStatus) {
+        MatchingStatus.MATCHED -> "화자 #${match.trackId}"
+        MatchingStatus.GLOBAL_MODE -> "일반 자막 모드"
+        MatchingStatus.AMBIGUOUS -> "후보가 비슷해 화자를 확정하지 않음"
+        MatchingStatus.LOW_CONFIDENCE -> "신뢰도가 낮아 화자를 확정하지 않음"
+        MatchingStatus.DIRECTION_UNAVAILABLE -> "방향을 쓸 수 없어 일반 자막"
+        MatchingStatus.NO_FACE -> "얼굴이 없어 일반 자막"
+        MatchingStatus.COORDINATE_INVALID -> "화면 좌표가 아직 준비되지 않음"
+    }
+    return "$who · 점수 ${(match.matchingConfidence * 100).toInt()}%"
+}
+
+private fun debugText(ui: ConversationUiState): String {
+    val faces = ui.faces.joinToString("\n") { face ->
+        "id=${face.trackId} state=${face.state} center=${face.screenCenterX?.toInt()},${face.screenCenterY?.toInt()} hits=${face.hitCount}"
+    }
+    return buildString {
+        appendLine("faces=${ui.frameStats.faceCount} fps=${"%.1f".format(ui.frameStats.fps)} process=${ui.frameStats.lastProcessMs}ms")
+        appendLine("analysis=${ui.frameStats.analysisWidth}x${ui.frameStats.analysisHeight} rot=${ui.frameStats.rotationDegrees}")
+        appendLine("azimuth=${ui.direction.azimuth} raw=${ui.direction.rawAzimuth} conf=${ui.direction.confidence}")
+        appendLine("method=${ui.direction.estimationMethod} valid=${ui.direction.isValid} assumed=${ui.direction.geometryAssumed}")
+        appendLine("capability=${ui.capability} source=${ui.profile?.selectedSource} ch=${ui.profile?.channelCount}")
+        appendLine("match=${ui.match?.matchingStatus} track=${ui.match?.trackId}")
+        appendLine("speech=${ui.anchors.joinToString(" | ") { it.text }}")
+        if (ui.direction.estimationMethod == EstimationMethod.GCC_PHAT) {
+            appendLine("gcc-phat")
+        }
+        if (faces.isNotBlank()) append(faces)
+    }
+}

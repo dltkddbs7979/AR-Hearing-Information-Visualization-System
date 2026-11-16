@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">청각 AR</string>
+    <string name="project_title">실시간 음성 방향 추정 기반 AR 청각 정보 시각화</string>
+    <string name="project_subtitle">발화 내용과 말하는 사람의 위치를 같은 카메라 화면에 표시합니다.</string>
+    <string name="start_conversation">대화 시작</string>
+    <string name="open_settings">설정</string>
+    <string name="end_conversation">대화 종료</string>
+    <string name="permission_title">카메라와 마이크가 필요합니다</string>
+    <string name="permission_body">얼굴을 보고 음성을 자막으로 바꾸려면 두 권한이 모두 필요합니다. 거부하면 대화 화면으로 들어가지 않습니다.</string>
+    <string name="permission_grant">권한 허용</string>
+    <string name="permission_settings">설정 앱에서 허용</string>
+    <string name="camera_permission">카메라 권한</string>
+    <string name="mic_permission">마이크 권한</string>
+    <string name="permission_granted">허용됨</string>
+    <string name="permission_denied">거부됨</string>
+    <string name="direction_support">음원 방향 추정</string>
+    <string name="mode_global">일반 자막</string>
+    <string name="mode_speaker">화자 위치 자막</string>
+    <string name="retry_recognition">음성 인식 다시 시도</string>
+    <string name="listening">듣는 중</string>
+    <string name="partial_label">인식 중</string>
+    <string name="final_label">확정</string>
+    <string name="debug_show">디버그 정보</string>
+</resources>

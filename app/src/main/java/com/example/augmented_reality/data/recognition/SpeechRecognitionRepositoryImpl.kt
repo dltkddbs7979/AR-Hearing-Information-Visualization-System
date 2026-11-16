@@ -1,0 +1,308 @@
+package com.example.augmented_reality.data.recognition
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import com.example.augmented_reality.core.util.MonotonicClock
+import com.example.augmented_reality.domain.model.RecognitionPhase
+import com.example.augmented_reality.domain.model.RecognitionStatus
+import com.example.augmented_reality.domain.model.SpeechSegment
+import com.example.augmented_reality.domain.repository.SpeechRecognitionRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+@Singleton
+class SpeechRecognitionRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val clock: MonotonicClock,
+) : SpeechRecognitionRepository {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _segment = MutableStateFlow<SpeechSegment?>(null)
+    private val _status = MutableStateFlow(RecognitionStatus())
+    override val segment: StateFlow<SpeechSegment?> = _segment
+    override val status: StateFlow<RecognitionStatus> = _status
+
+    private var recognizer: SpeechRecognizer? = null
+    private var running = false
+    private var listening = false
+    private var languageTag = "ko-KR"
+    private var usingOnDevice = false
+    private var nextSpeechId = 1L
+    private var activeSpeechId = 0L
+    private var utteranceStart = 0L
+    private var consecutiveFailures = 0
+    private var restartJob: Job? = null
+
+    override fun start(languageTag: String) {
+        this.languageTag = languageTag
+        if (running) return
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.UNAVAILABLE,
+                message = "이 기기에서 음성 인식 서비스를 사용할 수 없습니다.",
+            )
+            return
+        }
+        running = true
+        consecutiveFailures = 0
+        createRecognizer()
+        startListening()
+    }
+
+    override fun updateLanguage(languageTag: String) {
+        if (this.languageTag == languageTag) return
+        this.languageTag = languageTag
+        if (!running) return
+        restartJob?.cancel()
+        cancelRecognizer()
+        scheduleRestart(delayMs = 300L, failure = false)
+    }
+
+    override fun retry() {
+        consecutiveFailures = 0
+        if (!running) {
+            start(languageTag)
+            return
+        }
+        cancelRecognizer()
+        scheduleRestart(delayMs = 300L, failure = false)
+    }
+
+    override fun stop() {
+        running = false
+        listening = false
+        restartJob?.cancel()
+        activeSpeechId = 0L
+        try {
+            recognizer?.stopListening()
+        } catch (error: Exception) {
+            Log.w(TAG, "음성 인식 중지에 실패했습니다.", error)
+        }
+        destroyRecognizer()
+        _status.value = RecognitionStatus(phase = RecognitionPhase.IDLE, message = "음성 인식 중지")
+    }
+
+    private fun createRecognizer() {
+        destroyRecognizer()
+        usingOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        recognizer = if (usingOnDevice) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
+        recognizer?.setRecognitionListener(listener)
+        Log.i(TAG, "SpeechRecognizer onDevice=$usingOnDevice language=$languageTag")
+    }
+
+    private fun startListening() {
+        if (!running || listening) return
+        if (recognizer == null) createRecognizer()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1_200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_400L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            if (usingOnDevice) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+        }
+        try {
+            listening = true
+            recognizer?.startListening(intent)
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.LISTENING,
+                message = if (usingOnDevice) "온디바이스 인식" else "음성 인식 서비스",
+                usingOnDevice = usingOnDevice,
+            )
+        } catch (error: Exception) {
+            listening = false
+            Log.e(TAG, "음성 인식을 시작하지 못했습니다.", error)
+            scheduleRestart(delayMs = 800L, failure = true)
+        }
+    }
+
+    private fun scheduleRestart(delayMs: Long, failure: Boolean) {
+        if (!running) return
+        if (failure) consecutiveFailures += 1 else consecutiveFailures = 0
+        if (consecutiveFailures >= 6) {
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.ERROR,
+                message = "음성 인식을 여러 번 재시작하지 못했습니다.",
+                usingOnDevice = usingOnDevice,
+                recoverable = true,
+            )
+            return
+        }
+        restartJob?.cancel()
+        restartJob = scope.launch {
+            delay(delayMs.coerceAtLeast(350L))
+            if (running) startListening()
+        }
+    }
+
+    private fun cancelRecognizer() {
+        listening = false
+        try {
+            recognizer?.cancel()
+        } catch (error: Exception) {
+            Log.w(TAG, "음성 인식 취소에 실패했습니다.", error)
+        }
+    }
+
+    private fun destroyRecognizer() {
+        try {
+            recognizer?.destroy()
+        } catch (error: Exception) {
+            Log.w(TAG, "음성 인식기 해제에 실패했습니다.", error)
+        }
+        recognizer = null
+        listening = false
+    }
+
+    private fun ensureUtterance(now: Long) {
+        if (activeSpeechId == 0L) {
+            activeSpeechId = nextSpeechId++
+            utteranceStart = now
+        }
+    }
+
+    private fun publish(text: String, isFinal: Boolean, confidence: Float, confidenceKnown: Boolean) {
+        if (text.isBlank()) return
+        val now = clock.elapsedRealtimeMs()
+        ensureUtterance(now)
+        _segment.value = SpeechSegment(
+            speechId = activeSpeechId,
+            recognizedText = text,
+            startTimestamp = utteranceStart,
+            endTimestamp = now,
+            recognitionConfidence = confidence,
+            isFinal = isFinal,
+            confidenceKnown = confidenceKnown,
+        )
+        if (isFinal) activeSpeechId = 0L
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.LISTENING,
+                message = if (usingOnDevice) "온디바이스로 듣는 중" else "듣는 중",
+                usingOnDevice = usingOnDevice,
+            )
+        }
+
+        override fun onBeginningOfSpeech() {
+            ensureUtterance(clock.elapsedRealtimeMs())
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.SPEAKING,
+                message = "발화 감지",
+                usingOnDevice = usingOnDevice,
+            )
+        }
+
+        override fun onRmsChanged(rmsdB: Float) = Unit
+
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+        override fun onEndOfSpeech() {
+            listening = false
+            _status.value = RecognitionStatus(
+                phase = RecognitionPhase.SPEAKING,
+                message = "인식 결과 대기",
+                usingOnDevice = usingOnDevice,
+            )
+        }
+
+        override fun onError(error: Int) {
+            if (!running) return
+            listening = false
+            val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            val micConflict = error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+            val message = errorMessage(error)
+            Log.w(TAG, "SpeechRecognizer error=$error $message")
+            if (!quiet) {
+                _status.value = RecognitionStatus(
+                    phase = RecognitionPhase.ERROR,
+                    message = message,
+                    usingOnDevice = usingOnDevice,
+                    recoverable = error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                    micConflict = micConflict,
+                )
+            }
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) return
+            val delay = when (error) {
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                -> 1_500L
+                else -> 450L
+            }
+            scheduleRestart(delay, failure = !quiet && !micConflict)
+            if (micConflict) consecutiveFailures = (consecutiveFailures - 1).coerceAtLeast(0)
+        }
+
+        override fun onResults(results: Bundle?) {
+            listening = false
+            consecutiveFailures = 0
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+            val confidence = scores?.firstOrNull()
+            publish(text, isFinal = true, confidence = confidence ?: 0f, confidenceKnown = confidence != null)
+            scheduleRestart(delayMs = 280L, failure = false)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            consecutiveFailures = 0
+            val text = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            publish(text, isFinal = false, confidence = 0f, confidenceKnown = false)
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    private fun errorMessage(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "마이크를 열 수 없습니다. 방향 추정과 동시에 쓰지 못할 수 있습니다."
+        SpeechRecognizer.ERROR_NETWORK,
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+        -> "네트워크 연결이 불안정합니다. 온디바이스 인식을 지원하지 않으면 인식이 지연됩니다."
+        SpeechRecognizer.ERROR_CLIENT -> "음성 인식 서비스를 사용할 수 없습니다."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 없습니다."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "음성 인식기가 사용 중입니다."
+        SpeechRecognizer.ERROR_SERVER,
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+        -> "음성 인식 서버 오류가 발생했습니다."
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+        -> "선택한 언어를 이 기기에서 사용할 수 없습니다."
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "음성 인식 요청이 많습니다. 잠시 후 다시 시도합니다."
+        SpeechRecognizer.ERROR_NO_MATCH -> "인식된 문장이 없습니다."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "음성이 감지되지 않았습니다."
+        else -> "음성 인식 오류가 발생했습니다."
+    }
+
+    private companion object {
+        const val TAG = "ArHearingSpeech"
+    }
+}
