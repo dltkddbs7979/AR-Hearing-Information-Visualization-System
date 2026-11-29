@@ -150,23 +150,33 @@ class AudioDirectionRepositoryImpl @Inject constructor(
                     }
                     channels.forEachIndexed { index, samples -> rings[index].append(samples) }
                     sinceProcess += frames
-                    if (channelCount >= 2 && duplicateChecks < 4 && rings[0].filled >= 2048) {
-                        duplicateChecks += 1
-                        val left = rings[0].snapshot(2048)
-                        val right = rings[1].snapshot(2048)
-                        if (left != null && right != null && ChannelIndependence.areIndependent(left, right) == false) {
-                            _capability.value = DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS
-                            _note.value = "스테레오 채널이 같은 신호라 방향 추정을 할 수 없습니다."
-                            _direction.value = AudioDirection.invalid(
-                                clock.elapsedRealtimeMs(),
-                                EstimationMethod.UNSUPPORTED,
-                            )
-                            break
+                    if (channelCount >= 2 && duplicateChecks < 4 &&
+                        rings[opened.leftIndex].filled >= 2048 && rings[opened.rightIndex].filled >= 2048
+                    ) {
+                        val left = rings[opened.leftIndex].snapshot(2048)
+                        val right = rings[opened.rightIndex].snapshot(2048)
+                        val matched = if (left != null && right != null) {
+                            ChannelIndependence.matchingSampleFraction(left, right)
+                        } else {
+                            null
+                        }
+                        if (left != null && right != null && matched != null) {
+                            duplicateChecks += 1
+                            Log.i(TAG, "채널 일치 비율=$matched")
+                            if (ChannelIndependence.areIndependent(left, right) == false) {
+                                _capability.value = DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS
+                                _note.value = "두 채널 샘플이 같아서 방향 추정을 할 수 없습니다."
+                                _direction.value = AudioDirection.invalid(
+                                    clock.elapsedRealtimeMs(),
+                                    EstimationMethod.UNSUPPORTED,
+                                )
+                                break
+                            }
                         }
                     }
                     if (channelCount < 2 || sinceProcess < hop) continue
                     sinceProcess = 0
-                    val window = rings.take(2).map { it.snapshot(2048) }
+                    val window = listOf(rings[opened.leftIndex], rings[opened.rightIndex]).map { it.snapshot(2048) }
                     if (window.any { it == null }) continue
                     val estimated = estimator.estimate(
                         channels = window.filterNotNull(),
@@ -202,44 +212,123 @@ class AudioDirectionRepositoryImpl @Inject constructor(
     }
 
     private fun openBest(): OpenedCapture? {
+        val builtin = builtinMic()
         val sources = listOf(
             MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED",
-            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
             MediaRecorder.AudioSource.CAMCORDER to "CAMCORDER",
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
             MediaRecorder.AudioSource.MIC to "MIC",
         )
-        val sampleRates = intArrayOf(16_000, 48_000, 44_100)
         var monoFallback: OpenedCapture? = null
+        var duplicateStereo: OpenedCapture? = null
+        val positionMasks = listOf(48_000 to null, 16_000 to builtin)
         for ((source, sourceName) in sources) {
-            for (sampleRate in sampleRates) {
-                val stereo = tryOpen(source, sourceName, sampleRate, stereo = true)
-                if (stereo != null && stereo.channelCount >= 2) {
-                    monoFallback?.release()
-                    return stereo
-                }
-                stereo?.release()
-                if (monoFallback == null) {
-                    monoFallback = tryOpen(source, sourceName, sampleRate, stereo = false)
+            for ((sampleRate, device) in positionMasks) {
+                val opened = tryOpen(
+                    source = source,
+                    sourceName = sourceName,
+                    sampleRate = sampleRate,
+                    channelMask = AudioFormat.CHANNEL_IN_STEREO,
+                    channelIndexMask = null,
+                    device = device,
+                )
+                when (classify(opened)) {
+                    CaptureClass.READY, CaptureClass.SILENCE -> {
+                        duplicateStereo?.release()
+                        monoFallback?.release()
+                        return opened
+                    }
+                    CaptureClass.MONO -> if (monoFallback == null) monoFallback = opened else opened?.release()
+                    CaptureClass.DUPLICATE -> if (duplicateStereo == null) duplicateStereo = opened else opened?.release()
+                    CaptureClass.EMPTY -> Unit
                 }
             }
+        }
+        for ((source, sourceName) in sources.take(2)) {
+            for (indexMask in intArrayOf(0x3, 0xF)) {
+                val opened = tryOpen(
+                    source = source,
+                    sourceName = "$sourceName#${indexMask.toString(16)}",
+                    sampleRate = 48_000,
+                    channelMask = null,
+                    channelIndexMask = indexMask,
+                    device = builtin,
+                )
+                when (classify(opened)) {
+                    CaptureClass.READY, CaptureClass.SILENCE -> {
+                        duplicateStereo?.release()
+                        monoFallback?.release()
+                        return opened
+                    }
+                    CaptureClass.DUPLICATE -> if (duplicateStereo == null) duplicateStereo = opened else opened?.release()
+                    CaptureClass.MONO -> if (monoFallback == null) monoFallback = opened else opened?.release()
+                    CaptureClass.EMPTY -> Unit
+                }
+            }
+        }
+        if (duplicateStereo != null) {
+            monoFallback?.release()
+            return duplicateStereo
         }
         return monoFallback
     }
 
-    private fun tryOpen(source: Int, sourceName: String, sampleRate: Int, stereo: Boolean): OpenedCapture? {
-        val channelMask = if (stereo) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
-        val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+    private enum class CaptureClass {
+        EMPTY,
+        READY,
+        MONO,
+        SILENCE,
+        DUPLICATE,
+    }
+
+    private fun classify(opened: OpenedCapture?): CaptureClass {
+        if (opened == null) return CaptureClass.EMPTY
+        if (opened.channelCount < 2) return CaptureClass.MONO
+        return when (opened.channelsIndependent) {
+            true -> CaptureClass.READY
+            null -> CaptureClass.SILENCE
+            false -> CaptureClass.DUPLICATE
+        }
+    }
+
+    private fun builtinMic(): AudioDeviceInfo? {
+        val manager = context.getSystemService(AudioManager::class.java) ?: return null
+        return manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+    }
+
+    private fun tryOpen(
+        source: Int,
+        sourceName: String,
+        sampleRate: Int,
+        channelMask: Int?,
+        channelIndexMask: Int?,
+        device: AudioDeviceInfo?,
+    ): OpenedCapture? {
+        val bufferMask = channelMask ?: AudioFormat.CHANNEL_IN_STEREO
+        val minBuffer = AudioRecord.getMinBufferSize(sampleRate, bufferMask, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuffer <= 0) return null
+        val channelGuess = channelIndexMask?.let { Integer.bitCount(it) } ?: 2
         val candidate = try {
-            AudioRecord(
-                source,
-                sampleRate,
-                channelMask,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuffer * 2,
-            )
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+            if (channelIndexMask != null) {
+                format.setChannelIndexMask(channelIndexMask)
+            } else if (channelMask != null) {
+                format.setChannelMask(channelMask)
+            }
+            val record = AudioRecord.Builder()
+                .setAudioSource(source)
+                .setAudioFormat(format.build())
+                .setBufferSizeInBytes(minBuffer * channelGuess.coerceAtLeast(2))
+                .build()
+            if (device != null && !record.setPreferredDevice(device)) {
+                Log.i(TAG, "$sourceName 에서 내장 마이크 지정이 거절되었습니다.")
+            }
+            record
         } catch (error: Exception) {
-            Log.w(TAG, "$sourceName ${sampleRate}Hz stereo=$stereo 를 열 수 없습니다.", error)
+            Log.w(TAG, "$sourceName ${sampleRate}Hz 를 열 수 없습니다.", error)
             return null
         }
         if (candidate.state != AudioRecord.STATE_INITIALIZED) {
@@ -247,11 +336,18 @@ class AudioDirectionRepositoryImpl @Inject constructor(
             return null
         }
         var independent: Boolean? = null
+        var leftIndex = 0
+        var rightIndex = 1
+        var matchFraction: Double? = null
         try {
             candidate.startRecording()
             val channels = readChannels(candidate, candidate.channelCount, sampleRate)
             if (channels != null && channels.size >= 2) {
-                independent = ChannelIndependence.areIndependent(channels[0], channels[1])
+                val pair = selectPair(channels)
+                leftIndex = pair.first
+                rightIndex = pair.second
+                matchFraction = pair.third
+                independent = matchFraction?.let { it < 0.98 } ?: null
             }
         } catch (error: Exception) {
             Log.w(TAG, "$sourceName 입력을 읽지 못했습니다.", error)
@@ -263,13 +359,37 @@ class AudioDirectionRepositoryImpl @Inject constructor(
             } catch (_: Exception) {
             }
         }
+        Log.i(
+            TAG,
+            "$sourceName ${sampleRate}Hz channels=${candidate.channelCount} pair=$leftIndex,$rightIndex match=$matchFraction",
+        )
         return OpenedCapture(
             record = candidate,
             sampleRate = sampleRate,
             channelCount = candidate.channelCount,
             sourceName = sourceName,
             channelsIndependent = independent,
+            leftIndex = leftIndex,
+            rightIndex = rightIndex.coerceAtMost((candidate.channelCount - 1).coerceAtLeast(0)),
         )
+    }
+
+    private fun selectPair(channels: List<FloatArray>): Triple<Int, Int, Double?> {
+        var bestLeft = 0
+        var bestRight = 1
+        var bestMatch = ChannelIndependence.matchingSampleFraction(channels[0], channels[1])
+        for (left in channels.indices) {
+            for (right in left + 1 until channels.size) {
+                val match = ChannelIndependence.matchingSampleFraction(channels[left], channels[right]) ?: continue
+                val current = bestMatch
+                if (current == null || match < current) {
+                    bestMatch = match
+                    bestLeft = left
+                    bestRight = right
+                }
+            }
+        }
+        return Triple(bestLeft, bestRight, bestMatch)
     }
 
     private fun readChannels(record: AudioRecord, channelCount: Int, sampleRate: Int): List<FloatArray>? {
@@ -342,9 +462,9 @@ class AudioDirectionRepositoryImpl @Inject constructor(
 
     private fun unsupportedNote(capability: DirectionCapability): String = when (capability) {
         DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL ->
-            "단일 채널 마이크라 GCC-PHAT 방향 추정을 사용할 수 없습니다. 얼굴 검출과 일반 자막은 계속됩니다."
+            "S25처럼 마이크가 여러 개여도 Android는 앱에 합쳐진 1채널만 줍니다. 분리된 녹음이 없어 GCC-PHAT 방향 추정은 할 수 없습니다. 얼굴 검출과 일반 자막은 계속됩니다."
         DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS ->
-            "복수 채널이 같은 신호로 들어와 방향 추정을 사용할 수 없습니다."
+            "복수 채널이 같은 신호로 들어와 방향 추정을 사용할 수 없습니다. 임의 방향은 만들지 않습니다."
         DirectionCapability.FAILED -> "마이크 입력을 열지 못했습니다."
         else -> "방향 추정을 사용할 수 없습니다."
     }
@@ -378,6 +498,8 @@ class AudioDirectionRepositoryImpl @Inject constructor(
         val channelCount: Int,
         val sourceName: String,
         val channelsIndependent: Boolean?,
+        val leftIndex: Int,
+        val rightIndex: Int,
     ) {
         fun release() {
             try {

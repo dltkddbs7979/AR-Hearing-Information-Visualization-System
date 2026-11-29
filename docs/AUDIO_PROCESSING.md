@@ -6,11 +6,11 @@
 
 `AudioDirectionRepositoryImpl`은 `AudioManager.getDevices(GET_DEVICES_INPUTS)`로 장치 id, 타입, `channelCounts`, `sampleRates`를 로그 태그 `ArHearingAudio`와 홈 화면에 남긴다. 그다음 아래 조합으로 `AudioRecord`를 시도한다.
 
-- 소스: `UNPROCESSED`, `VOICE_RECOGNITION`, `CAMCORDER`, `MIC`
-- 샘플레이트: 16000, 48000, 44100
-- 채널: 스테레오를 먼저 시도하고, 실패하면 모노를 남긴다
+- 소스: `UNPROCESSED`, `CAMCORDER`, `VOICE_RECOGNITION`, `MIC`
+- 샘플레이트: 48000, 그다음 16000
+- 채널: 스테레오를 먼저 연다. 샘플이 복사된 경로면 다음 소스와 채널 인덱스 마스크를 계속 시도한다
 
-초기화에 성공하면 약 200ms를 읽어 채널을 나눈다. 두 채널의 정규화 상관이 0.985 이상이고 무음이 아니면 복제된 모노로 본다. 무음이라 판단할 수 없으면 대화 루프에서 최대 4번 더 확인한다.
+약 200ms를 읽어 채널을 나눈다. 복제 판정은 상관이 아니라 샘플 일치다. 게인을 맞춘 뒤 샘플의 98% 이상이 2 LSB 안에 들어가면 같은 신호가 두 채널에 복사된 것으로 본다. 두 마이크가 같은 목소리를 들어 상관이 높아도, 샘플이 다르면 방향 추정을 유지한다. 무음이면 대화 루프에서 최대 4번 더 확인한다.
 
 판정은 `DirectionCapabilityDecider`가 한다.
 

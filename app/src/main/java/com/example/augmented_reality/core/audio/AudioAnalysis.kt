@@ -23,25 +23,44 @@ object DirectionCapabilityDecider {
 }
 
 object ChannelIndependence {
+    private const val SILENCE_RMS = 0.005
+    private const val COPY_MATCH_FRACTION = 0.98
+    private const val QUANTIZATION_STEP = 2.0 / 32768.0
+
     fun areIndependent(first: FloatArray, second: FloatArray): Boolean? {
+        val matched = matchingSampleFraction(first, second) ?: return null
+        return matched < COPY_MATCH_FRACTION
+    }
+
+    /**
+     * 게인을 맞춘 뒤 2 LSB 안으로 겹치는 샘플 비율.
+     * 무음이면 null. 하드웨어가 같은 샘플을 두 채널에 복사하면 1에 가깝다.
+     * 두 마이크가 같은 목소리를 듣는 높은 상관은 여기 포함되지 않는다.
+     */
+    fun matchingSampleFraction(first: FloatArray, second: FloatArray): Double? {
         val count = minOf(first.size, second.size)
         if (count < 32) return null
         var energyA = 0.0
         var energyB = 0.0
         var dot = 0.0
         for (index in 0 until count) {
-            val a = first[index].toDouble()
-            val b = second[index].toDouble()
-            energyA += a * a
-            energyB += b * b
-            dot += a * b
+            val sampleA = first[index].toDouble()
+            val sampleB = second[index].toDouble()
+            energyA += sampleA * sampleA
+            energyB += sampleB * sampleB
+            dot += sampleA * sampleB
         }
         val rmsA = sqrt(energyA / count)
         val rmsB = sqrt(energyB / count)
-        if (rmsA < 0.005 && rmsB < 0.005) return null
-        val denominator = sqrt(energyA * energyB)
-        if (denominator < 1e-8) return false
-        return abs(dot / denominator) < 0.985
+        if (rmsA < SILENCE_RMS && rmsB < SILENCE_RMS) return null
+        if (energyA < 1e-12) return 1.0
+        val gain = dot / energyA
+        var matched = 0
+        for (index in 0 until count) {
+            val error = second[index] - gain * first[index]
+            if (abs(error) <= QUANTIZATION_STEP) matched += 1
+        }
+        return matched.toDouble() / count
     }
 }
 

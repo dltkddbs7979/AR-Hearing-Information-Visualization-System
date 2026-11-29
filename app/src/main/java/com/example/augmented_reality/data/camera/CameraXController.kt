@@ -3,6 +3,7 @@ package com.example.augmented_reality.data.camera
 import android.content.Context
 import android.util.Log
 import android.util.Size
+import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -12,6 +13,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.concurrent.futures.await
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.example.augmented_reality.domain.model.CameraStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,28 +41,33 @@ class CameraXController @Inject constructor(
     fun bind(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         val generation = ++this.generation
         bindJob?.cancel()
-        bindJob = scope.launch {
-            try {
-                val provider = ProcessCameraProvider.getInstance(context).await()
-                if (generation != this@CameraXController.generation) return@launch
-                val preview = Preview.Builder().build().also { useCase ->
-                    useCase.setSurfaceProvider(previewView.surfaceProvider)
+        if (!previewView.isAttachedToWindow) {
+            previewView.post {
+                if (generation == this.generation) {
+                    bindAttached(lifecycleOwner, previewView, generation)
                 }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setResolutionSelector(
-                        ResolutionSelector.Builder()
-                            .setResolutionStrategy(
-                                ResolutionStrategy(
-                                    Size(640, 480),
-                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                                ),
-                            )
-                            .build(),
-                    )
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .build()
-                analysis.setAnalyzer(faces.executor(), faces.createAnalyzer())
+            }
+            return
+        }
+        bindAttached(lifecycleOwner, previewView, generation)
+    }
+
+    private fun bindAttached(
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView,
+        generation: Int,
+    ) {
+        bindJob = scope.launch {
+            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                _status.value = CameraStatus(
+                    running = false,
+                    message = "화면이 준비되면 카메라를 다시 시도해 주세요.",
+                )
+                return@launch
+            }
+            try {
+                val provider = ProcessCameraProvider.getInstance(previewView.context).await()
+                if (generation != this@CameraXController.generation) return@launch
                 val hasBackCamera = try {
                     provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
                 } catch (error: Exception) {
@@ -73,27 +80,89 @@ class CameraXController @Inject constructor(
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 }
                 faces.setMirrored(!hasBackCamera)
-                previewView.display?.rotation?.let { rotation ->
-                    preview.targetRotation = rotation
-                    analysis.targetRotation = rotation
+                val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+                var lastError: Exception? = null
+                for (mode in AnalysisMode.entries) {
+                    if (generation != this@CameraXController.generation) return@launch
+                    try {
+                        val preview = Preview.Builder().build().also { useCase ->
+                            useCase.targetRotation = rotation
+                            useCase.setSurfaceProvider(previewView.surfaceProvider)
+                        }
+                        provider.unbindAll()
+                        if (mode == AnalysisMode.PREVIEW_ONLY) {
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                        } else {
+                            val analysis = buildAnalysis(mode, rotation)
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                        }
+                        val cameraName = if (hasBackCamera) "후면 카메라" else "전면 카메라"
+                        _status.value = CameraStatus(
+                            running = true,
+                            message = if (mode == AnalysisMode.PREVIEW_ONLY) {
+                                "$cameraName. 이 기기에서는 얼굴 분석 없이 화면만 표시합니다."
+                            } else {
+                                cameraName
+                            },
+                        )
+                        return@launch
+                    } catch (error: Exception) {
+                        lastError = error
+                        Log.e(TAG, "카메라 연결 시도($mode)에 실패했습니다.", error)
+                    }
                 }
-                provider.unbindAll()
-                if (generation != this@CameraXController.generation) return@launch
-                provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                 _status.value = CameraStatus(
-                    running = true,
-                    message = if (hasBackCamera) "후면 카메라" else "전면 카메라",
+                    running = false,
+                    message = cameraFailureMessage(lastError),
                 )
             } catch (error: Exception) {
                 Log.e(TAG, "카메라 연결에 실패했습니다.", error)
                 if (generation == this@CameraXController.generation) {
                     _status.value = CameraStatus(
                         running = false,
-                        message = "카메라를 시작할 수 없습니다.",
+                        message = cameraFailureMessage(error),
                     )
                 }
             }
         }
+    }
+
+    private fun buildAnalysis(mode: AnalysisMode, rotation: Int): ImageAnalysis {
+        val builder = ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setTargetRotation(rotation)
+        if (mode == AnalysisMode.LIMITED) {
+            builder
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(640, 480),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        )
+                        .build(),
+                )
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+        }
+        return builder.build().also { analysis ->
+            analysis.setAnalyzer(faces.executor(), faces.createAnalyzer())
+        }
+    }
+
+    private fun cameraFailureMessage(error: Exception?): String {
+        val detail = error?.message?.take(120).orEmpty()
+        return if (detail.isBlank()) {
+            "카메라를 시작할 수 없습니다."
+        } else {
+            "카메라를 시작할 수 없습니다. $detail"
+        }
+    }
+
+    private enum class AnalysisMode {
+        LIMITED,
+        DEFAULT,
+        PREVIEW_ONLY,
     }
 
     fun unbind() {

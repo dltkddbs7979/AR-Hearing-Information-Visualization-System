@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -66,15 +69,30 @@ fun ConversationScreen(
     val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
 
+    val latestPreview = rememberUpdatedState(previewView)
+    val latestCameraGranted = rememberUpdatedState(cameraGranted)
     LaunchedEffect(Unit) {
         if (cameraGranted && micGranted) viewModel.startSession()
     }
     LaunchedEffect(previewView, orientation, cameraGranted) {
         val view = previewView ?: return@LaunchedEffect
-        if (cameraGranted) viewModel.bindCamera(lifecycleOwner, view)
+        if (cameraGranted && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.bindCamera(lifecycleOwner, view)
+        }
     }
     DisposableEffect(lifecycleOwner) {
-        onDispose { viewModel.unbindCamera() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && latestCameraGranted.value) {
+                latestPreview.value?.let { view ->
+                    viewModel.bindCamera(lifecycleOwner, view)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.unbindCamera()
+        }
     }
 
     Box(
@@ -127,6 +145,12 @@ fun ConversationScreen(
             }
             if (ui.camera.message.isNotBlank() && !ui.camera.running) {
                 Text(ui.camera.message, color = Coral)
+                val view = previewView
+                if (cameraGranted && view != null) {
+                    Button(onClick = { viewModel.bindCamera(lifecycleOwner, view) }) {
+                        Text("카메라 다시 시도")
+                    }
+                }
             }
             if (ui.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL) {
                 Text(
@@ -208,8 +232,10 @@ private fun Modifier.onViewSize(viewModel: ConversationViewModel): Modifier {
 private fun capabilityText(capability: DirectionCapability): String = when (capability) {
     DirectionCapability.UNKNOWN -> "방향 추정 지원 여부를 확인하는 중입니다."
     DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "다채널 방향 추정"
-    DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL -> "단일 마이크라 화자를 특정하지 않고 일반 자막을 사용합니다."
-    DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS -> "채널이 분리되지 않아 일반 자막을 사용합니다."
+    DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL ->
+        "이 폰은 마이크가 여러 개여도 앱에는 합쳐진 1채널만 줍니다. 분리된 신호가 없어 방향 추정은 하지 않고 일반 자막을 사용합니다."
+    DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS ->
+        "두 채널이 같은 신호라 방향 추정을 하지 않습니다. 일반 자막을 사용합니다."
     DirectionCapability.FAILED -> "마이크를 열지 못했습니다. 얼굴 검출과 음성 인식은 가능한 범위에서 유지합니다."
 }
 
