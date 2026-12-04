@@ -31,6 +31,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setDirectionEnabled(enabled: Boolean) = update { it.copy(directionEstimationEnabled = enabled) }
 
+    fun setKorean(enabled: Boolean) = update { it.copy(koreanVerification = enabled) }
+
+    fun setCandidates(enabled: Boolean) = update { it.copy(showCandidates = enabled) }
+
     fun setDebug(enabled: Boolean) = update { it.copy(debugMode = enabled) }
 
     private fun update(transform: (AppSettings) -> AppSettings) {

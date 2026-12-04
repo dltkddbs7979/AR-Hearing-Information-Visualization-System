@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">청각 AR</string>
-    <string name="project_title">실시간 음성 방향 추정 기반 AR 청각 정보 시각화</string>
+    <string name="app_name">KoreanLipSync AR</string>
+    <string name="project_title">한국어 입술 · 실시간 AR 자막</string>
     <string name="project_subtitle">발화 내용과 말하는 사람의 위치를 같은 카메라 화면에 표시합니다.</string>
     <string name="start_conversation">대화 시작</string>
     <string name="open_settings">설정</string>
@@ -13,7 +13,7 @@
     <string name="mic_permission">마이크 권한</string>
     <string name="permission_granted">허용됨</string>
     <string name="permission_denied">거부됨</string>
-    <string name="direction_support">음원 방향 추정</string>
+    <string name="direction_support">입술 기반 화자 탐지</string>
     <string name="mode_global">일반 자막</string>
     <string name="mode_speaker">화자 위치 자막</string>
     <string name="retry_recognition">음성 인식 다시 시도</string>

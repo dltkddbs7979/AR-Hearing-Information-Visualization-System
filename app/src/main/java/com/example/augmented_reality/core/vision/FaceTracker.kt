@@ -17,7 +17,7 @@ class FaceTracker(
 
     fun reset() {
         tracks.clear()
-        nextId = 1L
+        // Never reuse IDs across camera restarts.
     }
 
     fun update(
@@ -77,6 +77,8 @@ class FaceTracker(
                 hitCount = 1,
                 lastSeenMs = timestampMs,
                 state = TrackState.ACTIVE,
+                lipFeatures = detection.lipFeatures,
+                mouthBox = detection.mouthBox,
             )
         }
 
@@ -100,6 +102,8 @@ class FaceTracker(
         track.hitCount += 1
         track.lastSeenMs = timestampMs
         track.state = TrackState.ACTIVE
+        track.lipFeatures = detection.lipFeatures
+        track.mouthBox = detection.mouthBox
     }
 
     private fun pairCost(trackBox: BoundingBox, detectionBox: BoundingBox, distanceLimit: Float): Double {
@@ -118,6 +122,8 @@ class FaceTracker(
         var hitCount: Int,
         var lastSeenMs: Long,
         var state: TrackState,
+        var lipFeatures: com.example.augmented_reality.domain.model.LipFeatures?,
+        var mouthBox: BoundingBox?,
     ) {
         fun toFaceTrack(): FaceTrack {
             val active = state == TrackState.ACTIVE
@@ -132,6 +138,8 @@ class FaceTracker(
                 state = state,
                 hitCount = hitCount,
                 sourceTrackingId = sourceTrackingId,
+                lipFeatures = if (active) lipFeatures else null,
+                mouthBox = if (active) mouthBox else null,
             )
         }
     }

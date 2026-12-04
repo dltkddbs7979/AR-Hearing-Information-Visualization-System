@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Augmented_Reality"
+rootProject.name = "KoreanLipSyncAR"
 include(":app")

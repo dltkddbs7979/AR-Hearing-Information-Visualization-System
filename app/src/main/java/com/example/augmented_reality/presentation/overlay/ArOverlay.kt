@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,7 +77,8 @@ fun ArOverlay(
             }
         }
         SubtitleLayer(
-            anchors = anchors.filterNot { it.isGlobal },
+            anchors = anchors.filterNot { it.isGlobal }.groupBy { it.trackId }.values.map { group -> group.maxBy { it.timestamp } }.sortedByDescending { it.timestamp },
+            faces = faces,
             fontSizeSp = fontSizeSp,
             backgroundAlpha = backgroundAlpha,
             bottomInsetPx = bottomInsetPx,
@@ -85,17 +89,22 @@ fun ArOverlay(
 @Composable
 private fun SubtitleLayer(
     anchors: List<SubtitleAnchor>,
+    faces: List<FaceTrack>,
     fontSizeSp: Float,
     backgroundAlpha: Float,
     bottomInsetPx: Float,
 ) {
+    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val screenWidthPx = with(LocalDensity.current) { screenWidth.dp.toPx() }.coerceAtLeast(1f)
     Layout(
         content = {
             anchors.forEach { anchor ->
                 SubtitleBubble(
                     text = anchor.text,
+                    attribution = if (anchor.contentVerified) null else "추정",
                     isFinal = anchor.isFinal,
-                    fontSizeSp = fontSizeSp,
+                    fontSizeSp = fontSizeSp * ((faces.firstOrNull { it.trackId == anchor.trackId }?.screenBox?.width ?: screenWidthPx*.13f) / (screenWidthPx*.13f)).coerceIn(0.78f,1.25f),
+                    modifier = Modifier.widthIn(max = (screenWidth * 0.48f).dp),
                     backgroundAlpha = backgroundAlpha,
                 )
             }
@@ -125,7 +134,7 @@ private fun SubtitleLayer(
         layout(constraints.maxWidth, constraints.maxHeight) {
             placeables.forEachIndexed { index, placeable ->
                 val position = placed[index]
-                placeable.place(position.left.toInt(), position.top.toInt())
+                if (position.visible) placeable.place(position.left.toInt(), position.top.toInt())
             }
         }
     }
@@ -138,6 +147,7 @@ fun SubtitleBubble(
     fontSizeSp: Float,
     backgroundAlpha: Float,
     modifier: Modifier = Modifier,
+    attribution: String? = null,
 ) {
     Box(
         modifier = modifier
@@ -150,7 +160,7 @@ fun SubtitleBubble(
             shadowElevation = 6.dp,
         ) {
             Text(
-                text = if (isFinal) text else "인식 중  $text",
+                text = (attribution?.let { "$it\n" } ?: "") + text,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 fontSize = fontSizeSp.sp,
                 fontWeight = if (isFinal) FontWeight.SemiBold else FontWeight.Medium,

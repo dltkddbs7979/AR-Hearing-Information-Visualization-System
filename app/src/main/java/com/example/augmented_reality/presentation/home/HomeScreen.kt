@@ -48,11 +48,8 @@ import com.example.augmented_reality.presentation.theme.Panel
 fun HomeScreen(
     onStart: () -> Unit,
     onSettings: () -> Unit,
-    viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    val profile by viewModel.profile.collectAsStateWithLifecycle()
-    val probing by viewModel.probing.collectAsStateWithLifecycle()
     var cameraGranted by remember { mutableStateOf(false) }
     var micGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -60,7 +57,7 @@ fun HomeScreen(
     ) { result ->
         cameraGranted = result[Manifest.permission.CAMERA] == true
         micGranted = result[Manifest.permission.RECORD_AUDIO] == true
-        if (micGranted) viewModel.probe()
+
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -74,7 +71,7 @@ fun HomeScreen(
                     context,
                     Manifest.permission.RECORD_AUDIO,
                 ) == PackageManager.PERMISSION_GRANTED
-                if (micGranted) viewModel.probe()
+
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -101,7 +98,7 @@ fun HomeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "카메라 속 얼굴 옆에 한국어 자막을 붙입니다. 방향 추정이 불가능한 폰에서는 화면 아래 일반 자막으로 동작합니다.",
+            text = "카메라 속 얼굴 옆에 한국어 자막을 붙입니다. 화자 판별 근거가 부족하면 화면 아래 일반 자막으로 동작합니다.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -114,20 +111,9 @@ fun HomeScreen(
             value = if (micGranted) stringResource(R.string.permission_granted) else stringResource(R.string.permission_denied),
         )
         StatusCard(
-            title = stringResource(R.string.direction_support),
-            value = when {
-                !micGranted -> "마이크 권한 후 확인합니다."
-                probing -> "입력 장치와 채널을 확인하는 중입니다."
-                else -> viewModel.capabilityLabel(profile?.capability)
-            },
+            title = "영상 기반 화자 탐지",
+            value = "MediaPipe · 기존 STT와 발화 시점 비교",
         )
-        if (profile != null) {
-            Text(
-                text = "입력 ${profile?.channelCount ?: 0}채널 · ${profile?.sampleRate ?: 0}Hz · ${profile?.selectedSource}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = {

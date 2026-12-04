@@ -60,7 +60,7 @@ fun SettingsScreen(
         Text("설정", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(8.dp))
         Text(
-            "일반 자막은 화면 아래에 문장만 보여 줍니다. 화자 위치 자막은 방향과 얼굴이 맞을 때만 얼굴 옆에 붙이고, 확신할 수 없으면 일반 자막으로 내려갑니다.",
+            "일반 자막은 화면 아래에 문장만 보여 줍니다. 화자 위치 자막은 한국어 문장 검증 또는 명시적 추정 모드에서 얼굴 옆에 붙이고, 확신할 수 없으면 일반 자막으로 내려갑니다.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
@@ -105,9 +105,19 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(12.dp))
         ToggleRow(
-            title = "방향 추정 사용",
+            title = "입술 기반 화자 탐지 사용",
             checked = settings.directionEstimationEnabled,
             onCheckedChange = viewModel::setDirectionEnabled,
+        )
+        ToggleRow(
+            title = "한국어 문장 검증 (모델 필요)",
+            checked = settings.koreanVerification,
+            onCheckedChange = viewModel::setKorean,
+        )
+        ToggleRow(
+            title = "검증 전 화자 추정 자막 표시",
+            checked = settings.showCandidates,
+            onCheckedChange = viewModel::setCandidates,
         )
         ToggleRow(
             title = "디버그 정보",

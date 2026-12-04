@@ -1,0 +1,26 @@
+app/src/main/java/com/example/augmented_reality/core/matching/SubtitlePresenter.kt:60:41: warning: parameter 'now' is never used
+    fun onFaces(faces: List<FaceTrack>, now: Long) {
+                                        ^
+PASS moving face vs still face
+PASS global mode
+PASS no faces
+PASS invalid coordinates
+PASS ambiguous faces
+PASS stationary mouths
+PASS no motion history
+PASS Korean normalization
+PASS unsupported sentence is not verified
+PASS non-Korean rejected
+PASS ambiguous label mapping
+PASS select matching model output
+PASS missing candidate rejected
+PASS tied candidates rejected
+PASS nonmatching model output rejected
+PASS nonfinite output rejected
+PASS timestamp-based resampling
+PASS short clip rejected
+PASS gap rejected
+PASS immediate global partial
+PASS final updates same caption and attribution
+PASS disappearing face falls back without losing STT
+PASS final expires

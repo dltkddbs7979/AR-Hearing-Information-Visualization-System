@@ -1,0 +1,32 @@
+PASS moving face vs still face
+PASS global mode
+PASS no faces
+PASS invalid coordinates
+PASS ambiguous faces
+PASS stationary mouths
+PASS no motion history
+PASS Korean normalization
+PASS unsupported sentence is not verified
+PASS non-Korean rejected
+PASS ambiguous label mapping
+PASS select matching model output
+PASS missing candidate rejected
+PASS tied candidates rejected
+PASS nonmatching model output rejected
+PASS nonfinite output rejected
+PASS timestamp-based resampling
+PASS short clip rejected
+PASS gap rejected
+PASS immediate global partial
+PASS final updates same caption and attribution
+PASS disappearing face falls back without losing STT
+PASS final expires
+PASS separate partials retained
+PASS same ID updates only its own text
+PASS unknown separated from speakers
+PASS matched subtitle jumps directly to face
+PASS lost face falls back separately
+PASS captions expire without tracking extending lifetime
+PASS four captions fit above panel
+PASS no caption overlap
+PASS overflow not drawn on other captions

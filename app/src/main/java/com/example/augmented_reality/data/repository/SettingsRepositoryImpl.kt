@@ -35,6 +35,8 @@ class SettingsRepositoryImpl @Inject constructor(
             prefs[KEY_LANGUAGE] = updated.languageTag
             prefs[KEY_DIRECTION] = updated.directionEstimationEnabled
             prefs[KEY_DEBUG] = updated.debugMode
+            prefs[KEY_KOREAN] = updated.koreanVerification
+            prefs[KEY_CANDIDATE] = updated.showCandidates
         }
     }
 
@@ -50,6 +52,8 @@ class SettingsRepositoryImpl @Inject constructor(
             languageTag = this[KEY_LANGUAGE] ?: "ko-KR",
             directionEstimationEnabled = this[KEY_DIRECTION] ?: true,
             debugMode = this[KEY_DEBUG] ?: false,
+            koreanVerification = this[KEY_KOREAN] ?: true,
+            showCandidates = this[KEY_CANDIDATE] ?: true,
         )
     }
 
@@ -60,5 +64,7 @@ class SettingsRepositoryImpl @Inject constructor(
         val KEY_LANGUAGE = stringPreferencesKey("language")
         val KEY_DIRECTION = booleanPreferencesKey("direction_enabled")
         val KEY_DEBUG = booleanPreferencesKey("debug_mode")
+        val KEY_KOREAN = booleanPreferencesKey("korean_verification")
+        val KEY_CANDIDATE = booleanPreferencesKey("show_candidates")
     }
 }

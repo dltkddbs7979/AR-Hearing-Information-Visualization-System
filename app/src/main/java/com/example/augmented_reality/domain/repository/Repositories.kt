@@ -20,6 +20,7 @@ interface FaceRepository {
 interface SpeechRecognitionRepository {
     val segment: StateFlow<SpeechSegment?>
     val status: StateFlow<RecognitionStatus>
+    val cues: kotlinx.coroutines.flow.SharedFlow<com.example.augmented_reality.domain.model.SpeechCue>
     fun start(languageTag: String)
     fun stop()
     fun updateLanguage(languageTag: String)

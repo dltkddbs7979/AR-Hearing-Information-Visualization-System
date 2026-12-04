@@ -1,0 +1,15 @@
+{
+  "source": "westhnu/articulation-therapy-lipreading",
+  "revision": "22c29dc85e4f68086ec8eaa9a3640b9b784b6ab4",
+  "weights_sha256": "79309b424d533cf230a9e7bd323f6310fd03cdd30bd451b94e04e64b40f6460f",
+  "upstream_labels_sha256": "f30774d393f07341ab6743144d97ed79478a797a3b23115cdb55e6df97b86546",
+  "onnx_sha256": "3dbe9241fe0f2271ed3c37b59f89f8864f84b4c6ea4384448ac83e9ffe50e9d2",
+  "labels_sha256": "9299bded4f1b189fe63ab50d5f523572daa1b9fe2e1aa758a2d1f13dac998fe8",
+  "parity_max_abs_errors": [
+    2.5480985641479492e-06,
+    9.059906005859375e-06,
+    2.991408109664917e-06
+  ],
+  "synthetic_parity_only": true,
+  "scope": "117 known sentences; real-video accuracy not validated"
+}

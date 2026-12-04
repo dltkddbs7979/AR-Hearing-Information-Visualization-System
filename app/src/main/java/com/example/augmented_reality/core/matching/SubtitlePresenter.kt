@@ -8,7 +8,7 @@ import com.example.augmented_reality.domain.model.SubtitleAnchor
 import com.example.augmented_reality.domain.model.ViewGeometry
 
 class SubtitlePresenter(
-    private val finalTtlMs: Long = 4_000L,
+    private val finalTtlMs: Long = 6_000L,
     private val followLerp: Float = 0.45f,
 ) {
     private val items = LinkedHashMap<Long, Item>()
@@ -21,17 +21,16 @@ class SubtitlePresenter(
         now: Long,
     ) {
         if (segment.recognizedText.isBlank() || !geometry.isValid) return
-        dropAbandonedPartials(segment.speechId)
-        val speakerFace = faces.firstOrNull { it.trackId == match.trackId && it.screenCenterX != null }
+        val speakerFace = faces.firstOrNull { it.trackId == match.trackId && it.isTracking && it.screenCenterX != null && it.screenCenterY != null }
         val useSpeaker = match.matchingStatus == MatchingStatus.MATCHED && speakerFace != null
-        val targetX = if (useSpeaker) speakerFace.screenCenterX!! else geometry.viewWidth / 2f
-        val targetY = if (useSpeaker) speakerFace.screenBox?.top ?: speakerFace.screenCenterY!! else geometry.viewHeight * 0.82f
+        val targetX = if (useSpeaker) speakerFace!!.screenCenterX!! else geometry.viewWidth / 2f
+        val targetY = if (useSpeaker) speakerFace!!.screenBox?.top ?: speakerFace.screenCenterY!! else geometry.viewHeight * 0.82f
         val existing = items[segment.speechId]
         if (existing == null) {
             items[segment.speechId] = Item(
                 speechId = segment.speechId,
                 text = segment.recognizedText,
-                trackId = if (useSpeaker) speakerFace.trackId else null,
+                trackId = if (useSpeaker) speakerFace!!.trackId else null,
                 isGlobal = !useSpeaker,
                 isFinal = segment.isFinal,
                 screenX = targetX,
@@ -40,34 +39,45 @@ class SubtitlePresenter(
                 targetY = targetY,
                 updatedAt = now,
                 status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus,
+                contentVerified = useSpeaker && match.contentVerified,
             )
         } else {
+            if (existing.isFinal && !segment.isFinal) return
+            val changed = existing.text != segment.recognizedText || existing.isFinal != segment.isFinal
             existing.text = segment.recognizedText
-            existing.trackId = if (useSpeaker) speakerFace.trackId else null
+            val wasGlobal = existing.isGlobal; val wasTrack = existing.trackId
+            existing.trackId = if (useSpeaker) speakerFace!!.trackId else null
             existing.isGlobal = !useSpeaker
             existing.isFinal = segment.isFinal
             existing.targetX = targetX
             existing.targetY = targetY
-            existing.updatedAt = now
+            if (changed) existing.updatedAt = now
             existing.status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus
-            stepTowardTarget(existing)
+            existing.contentVerified = useSpeaker && match.contentVerified
+            if (existing.isGlobal != wasGlobal || existing.trackId != wasTrack) {
+                existing.screenX = targetX; existing.screenY = targetY
+            } else stepTowardTarget(existing)
         }
-        trimOldFinals()
+        trimHistory()
     }
 
     fun onFaces(faces: List<FaceTrack>, now: Long) {
         for (item in items.values) {
             val trackId = item.trackId ?: continue
-            val face = faces.firstOrNull { it.trackId == trackId && it.screenCenterX != null } ?: continue
+            val face = faces.firstOrNull { it.trackId == trackId && it.isTracking && it.screenCenterX != null }
+            if (face == null) {
+                item.trackId = null; item.isGlobal = true; item.contentVerified = false; item.status = MatchingStatus.NO_FACE
+                continue
+            }
             item.targetX = face.screenCenterX ?: item.targetX
             item.targetY = face.screenBox?.top ?: face.screenCenterY ?: item.targetY
-            item.updatedAt = if (item.isFinal) item.updatedAt else now
+            // Tracking does not extend the text lifetime.
             stepTowardTarget(item)
         }
     }
 
     fun snapshot(now: Long): List<SubtitleAnchor> {
-        val expired = items.values.filter { it.isFinal && now - it.updatedAt > finalTtlMs }.map { it.speechId }
+        val expired = items.values.filter { now - it.updatedAt > (if (it.isFinal) finalTtlMs else 6_000L) }.map { it.speechId }
         expired.forEach { items.remove(it) }
         return items.values.map { item ->
             SubtitleAnchor(
@@ -81,6 +91,7 @@ class SubtitlePresenter(
                 isFinal = item.isFinal,
                 isGlobal = item.isGlobal,
                 status = item.status,
+                contentVerified = item.contentVerified,
             )
         }
     }
@@ -89,17 +100,9 @@ class SubtitlePresenter(
         items.clear()
     }
 
-    private fun dropAbandonedPartials(newSpeechId: Long) {
-        val stale = items.values.filter { !it.isFinal && it.speechId != newSpeechId }.map { it.speechId }
-        stale.forEach { items.remove(it) }
-    }
-
-    private fun trimOldFinals() {
-        val finals = items.values.filter { it.isFinal }
-        if (finals.size <= 3) return
-        finals.sortedBy { it.updatedAt }
-            .take(finals.size - 3)
-            .forEach { items.remove(it.speechId) }
+    private fun trimHistory() {
+        // Bound memory without deleting another speaker on every new partial.
+        while (items.size > 12) items.remove(items.keys.first())
     }
 
     private fun stepTowardTarget(item: Item) {
@@ -119,5 +122,6 @@ class SubtitlePresenter(
         var targetY: Float,
         var updatedAt: Long,
         var status: MatchingStatus,
+        var contentVerified: Boolean,
     )
 }

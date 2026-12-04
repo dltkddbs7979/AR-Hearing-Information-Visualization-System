@@ -1,52 +1,9 @@
 # 아키텍처
 
-앱은 카메라, 음성 인식, 오디오 방향을 서로 다른 코루틴과 콜백에서 갱신하고, 대화 화면 ViewModel에서만 자막으로 합친다.
+STT(original SpeechRecognizer) → SpeechSegment(StateFlow) → SubtitlePresenter → Compose overlay/global
 
-## 모듈
+CameraX(KEEP_ONLY_LATEST) → MediaPipe(Video) → FaceTracker → lip motion/RMS 후보 → 독립 검증 작업 → 자막 anchor만 업데이트.
 
-| 경로 | 역할 |
-| --- | --- |
-| `domain/model` | `FaceTrack`, `SpeechSegment`, `AudioDirection`, `SpeakerMatch`, `SubtitleAnchor`, 설정과 기하 |
-| `domain/repository` | 얼굴, 음성, 방향, 설정의 인터페이스 |
-| `domain/usecase` | `MatchSpeakerUseCase` |
-| `data/camera` | CameraX 바인딩, ML Kit, 프레임 통계 |
-| `data/recognition` | SpeechRecognizer 수명과 재시작 |
-| `data/audio` | 장치 probe, AudioRecord 루프 |
-| `data/repository` | DataStore 설정 |
-| `core/vision` | Track ID |
-| `core/audio` | GCC-PHAT, 평활화, 발화 구간 방향 집계 |
-| `core/coordinate` | 분석 좌표에서 화면 좌표, 화면 좌표에서 방위각 |
-| `core/matching` | 점수, 자막 수명, 말풍선 배치 |
-| `presentation` | 홈, 대화, 설정, 오버레이 |
+UI/인식 콜백은 main, 얼굴 분석은 single-thread executor, 한국어 ONNX 추론은 Dispatchers.Default에서 1건만 실행. 현재 final segment 검증만 수행. 중간 결과는 원본 STT로 즉시 반영. 기존 설정/인식기 재사용/재시작 지연은 유지. 모델 입력 영상은 메모리 한정, 5초/최대 160 frames per track, 화면 이탈·세션 종료 시 폐기. 세션 시작/발화 ID/최신 텍스트 및 현재 얼굴 유효성을 확인해 늦은 결과를 차단. Candidate(추정), global(미확정), 제한 문장 모델 일치(실험)를 구분한다.
 
-Hilt `Singleton`으로 저장소와 추정기를 넣고, 화면 상태는 `@HiltViewModel`이 가진다. `core` 클래스는 Android 타입을 쓰지 않는다.
-
-## 데이터 모델
-
-`FaceTrack`은 분석 좌표의 상자와 중심, 시각, 추적 신뢰도, `ACTIVE` / `TEMPORARILY_LOST`를 가진다. 화면 좌표는 ViewModel이 `CoordinateMapper.toScreen`으로 채운다. 검출에 실패해도 900ms 동안은 트랙을 지우지 않는다.
-
-`SpeechSegment`는 같은 발화의 부분 결과와 최종 결과가 한 `speechId`를 공유한다. 시작 시각은 발화 시작 또는 첫 부분 결과이고, 끝 시각은 결과가 올 때마다 갱신된다. 신뢰도 배열이 없으면 `confidenceKnown`은 false다.
-
-`AudioDirection`은 평활화된 방위각, 원래 방위각, 신뢰도, 시각, 유효 여부, 추정 방법, 기하 가정 여부를 가진다. 단일 채널이면 `estimationMethod`는 `UNSUPPORTED`이고 `isValid`는 false다.
-
-`SpeakerMatch`는 문장과 트랙, 점수, 시각, 상태를 묶는다. 상태가 `MATCHED`가 아니면 `trackId`는 null이다.
-
-`SubtitleAnchor`는 화면에 올릴 문장이다. `isGlobal`이면 하단 자막이고, 아니면 얼굴 위 말풍선이다. 최종 자막은 마지막 갱신 후 4초 뒤에 사라진다.
-
-## 스레드
-
-- 카메라 분석 실행기는 단일 백그라운드 스레드다. ML Kit가 끝나면 `ImageProxy`를 닫는다. 분석이 끝나기 전에는 다음 프레임을 쌓지 않고, 전략은 `KEEP_ONLY_LATEST`다.
-- AudioRecord 읽기는 `ar-audio-direction` 스레드에서 블로킹한다. 중지하면 `stop()`으로 읽기를 깨운 뒤 스레드가 release한다.
-- SpeechRecognizer 생성, 시작, 해제는 메인 스레드다.
-- StateFlow 수집과 Compose 갱신은 `viewModelScope`의 메인 디스패처다.
-- 화면을 떠나면 ViewModel `onCleared`에서 음성 인식 destroy, AudioRecord 중지, CameraX unbind, 얼굴 검출기 close를 호출한다.
-
-## 화면
-
-홈은 권한과 방향 추정 가능 여부를 보여 주고, 둘 다 허용된 뒤에만 대화 화면으로 간다. 대화 화면은 프리뷰, 얼굴 상자, 화자 말풍선, 일반 자막, 상태, 종료 버튼으로 구성된다. 디버그는 설정에서 켤 때만 얼굴 수, Track ID, 화면 중심, 방위각, 신뢰도, 매칭 상태, FPS, 처리 시간을 보여 준다.
-
-회전은 액티비티를 다시 만들지 않고 `configChanges`로 받는다. 방향이 바뀌면 프리뷰를 다시 바인딩하고, 뷰 크기가 바뀌면 자막 좌표를 다시 계산한다.
-
-## 실패 격리
-
-방향 추정이 실패하거나 설정에서 꺼져 있어도 얼굴 검출과 음성 인식 루프는 멈추지 않는다. 음성 인식 서비스가 없으면 그 사실만 상태에 남긴다. 카메라가 없으면 프리뷰 없이 안내 문구를 보여 준다. 재시작은 무음과 타임아웃을 실패로 세지 않고, 그 외 오류가 6회면 자동 재시작을 멈춘다.
+기존 AudioRecord/GCC 경로를 실행하지 않는다. 모델 검증은 음량/시점 콜백과 영상만 사용. S24의 독립 마이크 채널에 의존하지 않는다. 모델 입력은 RGB 112×112 30frames, 0~1, [1,30,3,112,112], 출력 117 logits. 비교는 NFKC 공백/구두점 제거 후 동일 라벨, softmax 점수 >=0.75 및 다른 후보와 차이 >=0.25 초기 실험 임계치. 실기기 재보정 필요. 모델은 자유 문장 불가. 다중 발화 분리 미지원.

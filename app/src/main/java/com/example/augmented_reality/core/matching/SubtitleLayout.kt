@@ -15,6 +15,7 @@ data class PlacedBubble(
     val top: Float,
     val width: Float,
     val height: Float,
+    val visible: Boolean = true,
 )
 
 object SubtitleLayout {
@@ -38,11 +39,11 @@ object SubtitleLayout {
             placed += PlacedBubble(bubble.id, clamped.first, clamped.second, bubble.width, bubble.height)
             globalTop = clamped.second - gap
         }
+        val usableHeight = (viewHeight - bottomInset).coerceAtLeast(0f)
         for (bubble in bubbles.filterNot { it.isGlobal }) {
-            val preferredLeft = bubble.anchorX - bubble.width / 2f
-            val preferredTop = bubble.anchorY - bubble.height - gap
-            val resolved = resolveSpeaker(preferredLeft, preferredTop, bubble, placed, viewWidth, viewHeight, margin, gap)
-            placed += PlacedBubble(bubble.id, resolved.first, resolved.second, bubble.width, bubble.height)
+            val position = resolveSpeaker(bubble, placed.filter { it.visible }, viewWidth, usableHeight, margin, gap)
+            placed += if (position == null) PlacedBubble(bubble.id,0f,0f,bubble.width,bubble.height,false)
+                else PlacedBubble(bubble.id,position.first,position.second,bubble.width,bubble.height)
         }
         return bubbles.map { bubble ->
             placed.first { it.id == bubble.id }
@@ -64,23 +65,21 @@ object SubtitleLayout {
     }
 
     private fun resolveSpeaker(
-        preferredLeft: Float,
-        preferredTop: Float,
-        bubble: BubbleSpec,
-        placed: List<PlacedBubble>,
-        viewWidth: Float,
-        viewHeight: Float,
-        margin: Float,
-        gap: Float,
-    ): Pair<Float, Float> {
-        var top = preferredTop
-        repeat(8) {
-            val clamped = clamp(preferredLeft, top, bubble.width, bubble.height, viewWidth, viewHeight, margin)
-            val hit = placed.firstOrNull { overlaps(clamped.first, clamped.second, bubble.width, bubble.height, it, gap) }
-            if (hit == null) return clamped
-            top = hit.top - bubble.height - gap
+        bubble: BubbleSpec, placed: List<PlacedBubble>, viewWidth: Float,
+        viewHeight: Float, margin: Float, gap: Float,
+    ): Pair<Float, Float>? {
+        if (bubble.width + 2*margin > viewWidth || bubble.height + 2*margin > viewHeight) return null
+        val preferredLeft = bubble.anchorX-bubble.width/2
+        val preferredTop = bubble.anchorY-bubble.height-gap
+        val xs = mutableListOf(preferredLeft, margin, viewWidth-margin-bubble.width)
+        val ys = mutableListOf(preferredTop, bubble.anchorY+gap, margin, viewHeight-margin-bubble.height)
+        placed.forEach { other ->
+            xs += other.left-bubble.width-gap; xs += other.left+other.width+gap
+            ys += other.top-bubble.height-gap; ys += other.top+other.height+gap
         }
-        return clamp(preferredLeft, top, bubble.width, bubble.height, viewWidth, viewHeight, margin)
+        return xs.flatMap { x -> ys.map { y -> clamp(x,y,bubble.width,bubble.height,viewWidth,viewHeight,margin) } }
+            .distinct().filter { (x,y) -> placed.none { overlaps(x,y,bubble.width,bubble.height,it,gap) } }
+            .minByOrNull { (x,y) -> (x-preferredLeft)*(x-preferredLeft)+(y-preferredTop)*(y-preferredTop) }
     }
 
     private fun overlaps(

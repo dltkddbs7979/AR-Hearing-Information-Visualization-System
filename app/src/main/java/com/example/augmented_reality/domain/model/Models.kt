@@ -63,6 +63,8 @@ data class FaceTrack(
     val screenBox: BoundingBox? = null,
     val screenCenterX: Float? = null,
     val screenCenterY: Float? = null,
+    val lipFeatures: LipFeatures? = null,
+    val mouthBox: BoundingBox? = null,
 )
 
 data class SpeechSegment(
@@ -120,6 +122,7 @@ data class SpeakerMatch(
     val matchingConfidence: Float,
     val matchingTimestamp: Long,
     val matchingStatus: MatchingStatus,
+    val contentVerified: Boolean = false,
 )
 
 data class SubtitleAnchor(
@@ -133,6 +136,7 @@ data class SubtitleAnchor(
     val isFinal: Boolean,
     val isGlobal: Boolean,
     val status: MatchingStatus,
+    val contentVerified: Boolean = false,
 )
 
 enum class SubtitleMode {
@@ -147,6 +151,8 @@ data class AppSettings(
     val languageTag: String = "ko-KR",
     val directionEstimationEnabled: Boolean = true,
     val debugMode: Boolean = false,
+    val koreanVerification: Boolean = true,
+    val showCandidates: Boolean = true,
 )
 
 data class MatchingWeights(
@@ -195,6 +201,7 @@ data class FrameStats(
     val mirrored: Boolean = false,
     val timestamp: Long = 0L,
     val faceCount: Int = 0,
+    val detectorMode: String = "not started",
 )
 
 enum class DirectionCapability {
@@ -247,4 +254,11 @@ data class Detection(
     val box: BoundingBox,
     val sourceTrackingId: Int?,
     val confidence: Float,
+    val lipFeatures: LipFeatures? = null,
+    val mouthBox: BoundingBox? = null,
 )
+
+// All timestamps share SystemClock.elapsedRealtime with the original STT.
+data class LipFeatures(val opening: Float, val shape: Float, val leftGap: Float, val rightGap: Float)
+enum class SpeechCueKind { BEGIN, RMS, END }
+data class SpeechCue(val speechId: Long, val timestamp: Long, val kind: SpeechCueKind, val rms: Float = 0f)

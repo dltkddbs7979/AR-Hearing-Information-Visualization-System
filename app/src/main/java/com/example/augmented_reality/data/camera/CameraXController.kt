@@ -7,6 +7,7 @@ import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -37,6 +38,9 @@ class CameraXController @Inject constructor(
     val status: StateFlow<CameraStatus> = _status
     private var generation = 0
     private var bindJob: Job? = null
+    private var preferFront = false
+
+    fun switchCamera(owner: LifecycleOwner, view: PreviewView) { preferFront = !preferFront; bind(owner,view) }
 
     fun bind(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         val generation = ++this.generation
@@ -74,18 +78,21 @@ class CameraXController @Inject constructor(
                     Log.w(TAG, "후면 카메라를 확인하지 못했습니다.", error)
                     false
                 }
-                val selector = if (hasBackCamera) {
+                val useBack = hasBackCamera && (!preferFront || !provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA))
+                val selector = if (useBack) {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 } else {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 }
-                faces.setMirrored(!hasBackCamera)
+                faces.setMirrored(!useBack)
                 val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
                 var lastError: Exception? = null
                 for (mode in AnalysisMode.entries) {
                     if (generation != this@CameraXController.generation) return@launch
                     try {
-                        val preview = Preview.Builder().build().also { useCase ->
+                        val previewBuilder = Preview.Builder()
+                        if (mode == AnalysisMode.HIGH || mode == AnalysisMode.MEDIUM) previewBuilder.setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
+                        val preview = previewBuilder.build().also { useCase ->
                             useCase.targetRotation = rotation
                             useCase.setSurfaceProvider(previewView.surfaceProvider)
                         }
@@ -96,7 +103,7 @@ class CameraXController @Inject constructor(
                             val analysis = buildAnalysis(mode, rotation)
                             provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                         }
-                        val cameraName = if (hasBackCamera) "후면 카메라" else "전면 카메라"
+                        val cameraName = if (useBack) "후면 카메라" else "전면 카메라"
                         _status.value = CameraStatus(
                             running = true,
                             message = if (mode == AnalysisMode.PREVIEW_ONLY) {
@@ -131,19 +138,25 @@ class CameraXController @Inject constructor(
         val builder = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setTargetRotation(rotation)
-        if (mode == AnalysisMode.LIMITED) {
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+        if (mode != AnalysisMode.DEFAULT && mode != AnalysisMode.PREVIEW_ONLY) {
             builder
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(if (mode == AnalysisMode.HIGH || mode == AnalysisMode.MEDIUM) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(
                             ResolutionStrategy(
-                                Size(640, 480),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                when (mode) {
+                                    AnalysisMode.HIGH -> Size(1920,1080)
+                                    AnalysisMode.MEDIUM -> Size(1280,720)
+                                    else -> Size(640,480)
+                                },
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
                             ),
                         )
                         .build(),
                 )
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+
         }
         return builder.build().also { analysis ->
             analysis.setAnalyzer(faces.executor(), faces.createAnalyzer())
@@ -160,6 +173,8 @@ class CameraXController @Inject constructor(
     }
 
     private enum class AnalysisMode {
+        HIGH,
+        MEDIUM,
         LIMITED,
         DEFAULT,
         PREVIEW_ONLY,

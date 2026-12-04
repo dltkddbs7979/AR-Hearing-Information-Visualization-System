@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,7 +64,6 @@ fun ConversationScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val orientation = LocalConfiguration.current.orientation
-    val density = LocalDensity.current
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
         PackageManager.PERMISSION_GRANTED
@@ -82,7 +83,9 @@ fun ConversationScreen(
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.stopSession()
             if (event == Lifecycle.Event.ON_RESUME && latestCameraGranted.value) {
+                if (micGranted) viewModel.startSession()
                 latestPreview.value?.let { view ->
                     viewModel.bindCamera(lifecycleOwner, view)
                 }
@@ -91,10 +94,11 @@ fun ConversationScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.unbindCamera()
+            viewModel.stopSession()
         }
     }
 
+    var panelHeight by remember { mutableStateOf(0) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -116,7 +120,7 @@ fun ConversationScreen(
                     .fillMaxSize()
                     .onViewSize(viewModel),
             ) {
-                val bottomInset = with(density) { 210.dp.toPx() }
+                val bottomInset = panelHeight.toFloat()
                 ArOverlay(
                     faces = ui.faces,
                     anchors = ui.anchors,
@@ -131,6 +135,7 @@ fun ConversationScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .onSizeChanged { panelHeight = it.height }
                 .fillMaxWidth()
                 .background(Ink.copy(alpha = 0.88f))
                 .navigationBarsPadding()
@@ -152,27 +157,21 @@ fun ConversationScreen(
                     }
                 }
             }
-            if (ui.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL) {
-                Text(
-                    text = ui.audioNote.ifBlank { capabilityText(ui.capability) },
-                    color = Amber,
-                    fontSize = 13.sp,
-                )
-            } else if (ui.direction.geometryAssumed) {
-                Text(
-                    text = ui.audioNote,
-                    color = Amber,
-                    fontSize = 13.sp,
-                )
+            if (ui.settings.debugMode) {
+                Text(ui.modelStatus, color = Amber, fontSize = 12.sp)
+                if (ui.verificationNote.isNotBlank()) Text(ui.verificationNote, color = Color.White, fontSize = 12.sp)
             }
-            ui.anchors.filter { it.isGlobal }.forEach { anchor ->
-                SubtitleBubble(
-                    text = anchor.text,
-                    isFinal = anchor.isFinal,
-                    fontSizeSp = ui.settings.fontSizeSp,
-                    backgroundAlpha = ui.settings.backgroundAlpha,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            val unassigned = ui.anchors.filter { it.isGlobal }.sortedByDescending { it.timestamp }
+            if (unassigned.isNotEmpty()) {
+                Text("화자 미확인", color = Color(0xFFB7C3CE), fontSize = 11.sp)
+                Column(Modifier.fillMaxWidth().heightIn(max = 112.dp).verticalScroll(rememberScrollState())) {
+                    unassigned.forEach { anchor ->
+                        SubtitleBubble(text = anchor.text, isFinal = anchor.isFinal,
+                            fontSizeSp = (ui.settings.fontSizeSp * 0.7f).coerceAtLeast(12f),
+                            backgroundAlpha = ui.settings.backgroundAlpha,
+                            modifier = Modifier.fillMaxWidth())
+                    }
+                }
             }
             if (ui.recognition.recoverable) {
                 Button(onClick = viewModel::retryRecognition) {
@@ -185,9 +184,12 @@ fun ConversationScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(statusLine(ui), color = Color.White, fontSize = 14.sp)
-                    Text(speakerLine(ui), color = Color(0xFFB7C3CE), fontSize = 12.sp)
+                    if (ui.settings.debugMode || ui.recognition.recoverable) {
+                        Text(statusLine(ui), color = Color.White, fontSize = 12.sp)
+                        Text(speakerLine(ui), color = Color(0xFFB7C3CE), fontSize = 11.sp)
+                    }
                 }
+                Button(onClick = { previewView?.let { viewModel.switchCamera(lifecycleOwner,it) } }) { Text("전환") }
                 Button(
                     onClick = onClose,
                     colors = ButtonDefaults.buttonColors(containerColor = Amber),
@@ -229,55 +231,36 @@ private fun Modifier.onViewSize(viewModel: ConversationViewModel): Modifier {
     )
 }
 
-private fun capabilityText(capability: DirectionCapability): String = when (capability) {
-    DirectionCapability.UNKNOWN -> "방향 추정 지원 여부를 확인하는 중입니다."
-    DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "다채널 방향 추정"
-    DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL ->
-        "이 폰은 마이크가 여러 개여도 앱에는 합쳐진 1채널만 줍니다. 분리된 신호가 없어 방향 추정은 하지 않고 일반 자막을 사용합니다."
-    DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS ->
-        "두 채널이 같은 신호라 방향 추정을 하지 않습니다. 일반 자막을 사용합니다."
-    DirectionCapability.FAILED -> "마이크를 열지 못했습니다. 얼굴 검출과 음성 인식은 가능한 범위에서 유지합니다."
-}
-
 private fun statusLine(ui: ConversationUiState): String {
     val recognition = ui.recognition.message.ifBlank { "음성 인식 대기" }
-    val direction = if (ui.direction.isValid) {
-        "방위 ${ui.direction.azimuth.toInt()}°"
-    } else {
-        "방향 없음"
-    }
-    return "$recognition · $direction"
+    return "$recognition · 영상 화자 탐지"
 }
 
 private fun speakerLine(ui: ConversationUiState): String {
     val match = ui.match ?: return "아직 연결할 발화가 없습니다."
     val who = when (match.matchingStatus) {
-        MatchingStatus.MATCHED -> "화자 #${match.trackId}"
+        MatchingStatus.MATCHED -> if(match.contentVerified) "문장 일치 #${match.trackId} (실험)" else "추정 화자 #${match.trackId}"
         MatchingStatus.GLOBAL_MODE -> "일반 자막 모드"
         MatchingStatus.AMBIGUOUS -> "후보가 비슷해 화자를 확정하지 않음"
         MatchingStatus.LOW_CONFIDENCE -> "신뢰도가 낮아 화자를 확정하지 않음"
-        MatchingStatus.DIRECTION_UNAVAILABLE -> "방향을 쓸 수 없어 일반 자막"
+        MatchingStatus.DIRECTION_UNAVAILABLE -> "화자 근거 부족 · 일반 자막"
         MatchingStatus.NO_FACE -> "얼굴이 없어 일반 자막"
         MatchingStatus.COORDINATE_INVALID -> "화면 좌표가 아직 준비되지 않음"
     }
-    return "$who · 점수 ${(match.matchingConfidence * 100).toInt()}%"
+    return "$who · 점수 ${(match.matchingConfidence * 100).toInt()}/100"
 }
 
 private fun debugText(ui: ConversationUiState): String {
     val faces = ui.faces.joinToString("\n") { face ->
-        "id=${face.trackId} state=${face.state} center=${face.screenCenterX?.toInt()},${face.screenCenterY?.toInt()} hits=${face.hitCount}"
+        "id=${face.trackId} state=${face.state} center=${face.screenCenterX?.toInt()},${face.screenCenterY?.toInt()} hits=${face.hitCount} lip=${face.lipFeatures != null} mouthROI=${face.mouthBox != null} width=${face.boundingBox.width.toInt()}"
     }
     return buildString {
         appendLine("faces=${ui.frameStats.faceCount} fps=${"%.1f".format(ui.frameStats.fps)} process=${ui.frameStats.lastProcessMs}ms")
         appendLine("analysis=${ui.frameStats.analysisWidth}x${ui.frameStats.analysisHeight} rot=${ui.frameStats.rotationDegrees}")
-        appendLine("azimuth=${ui.direction.azimuth} raw=${ui.direction.rawAzimuth} conf=${ui.direction.confidence}")
-        appendLine("method=${ui.direction.estimationMethod} valid=${ui.direction.isValid} assumed=${ui.direction.geometryAssumed}")
-        appendLine("capability=${ui.capability} source=${ui.profile?.selectedSource} ch=${ui.profile?.channelCount}")
+        appendLine("${ui.frameStats.detectorMode} / lips=${ui.faces.count { it.lipFeatures != null }}")
+        appendLine("RMS correlation=${ui.rmsUsed} scores=${ui.lipScores.mapValues { (it.value*100).toInt() }}")
         appendLine("match=${ui.match?.matchingStatus} track=${ui.match?.trackId}")
-        appendLine("speech=${ui.anchors.joinToString(" | ") { it.text }}")
-        if (ui.direction.estimationMethod == EstimationMethod.GCC_PHAT) {
-            appendLine("gcc-phat")
-        }
+        appendLine("STT callback→state=${ui.callbackToUiMs}ms / verification=${ui.verificationMs}ms")
         if (faces.isNotBlank()) append(faces)
     }
 }

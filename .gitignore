@@ -13,3 +13,10 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+.idea/
+.venv-model/
+__pycache__/
+app/src/main/assets/*.onnx
+app/src/main/assets/*.task
+app/src/main/assets/*.part
