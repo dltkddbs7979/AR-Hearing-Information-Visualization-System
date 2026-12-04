@@ -1,6 +1,8 @@
 # 오디오 처리
 
-방향 추정은 스마트폰이 실제로 열어 주는 채널에 따라 켜지거나 꺼진다. 4채널 배열이 있다고 가정하지 않는다.
+방향 추정은 스마트폰이 실제로 열어 주는 채널에 따라 켜지거나 꺼진다. 4채널 배열이 있다고 가정하지 않는다. 기본 설정은 꺼져 있고, 꺼져 있으면 `AudioRecord`를 열지 않는다. 화자 자막은 이 방향값 없이 입 움직임과 `SpeechRecognizer` 발화 구간으로 정한다.
+
+음성 활동은 인식기의 `onBeginningOfSpeech`와 `onEndOfSpeech`다. 시각은 `SystemClock.elapsedRealtime()`이다. 부분 결과가 처음 도착한 시각에서 발화 시작을 뺀 값을 디버그의 부분 자막 지연으로 남긴다. API 31 이상에서 `isOnDeviceRecognitionAvailable`이 true일 때만 온디바이스 인식기다. 아니면 플랫폼 인식기이며, 그 경로는 네트워크를 쓸 수 있다. sherpa-onnx 한국어 스트리밍 Zipformer는 넣지 않았다. int8 인코더만 약 121MB이고 배포 아카이브는 360MB대라 앱에 묶지 않는다.
 
 ## 장치 확인
 

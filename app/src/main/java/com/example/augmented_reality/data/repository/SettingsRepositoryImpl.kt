@@ -48,7 +48,7 @@ class SettingsRepositoryImpl @Inject constructor(
             fontSizeSp = this[KEY_FONT] ?: 20f,
             backgroundAlpha = this[KEY_ALPHA] ?: 0.78f,
             languageTag = this[KEY_LANGUAGE] ?: "ko-KR",
-            directionEstimationEnabled = this[KEY_DIRECTION] ?: true,
+            directionEstimationEnabled = this[KEY_DIRECTION] ?: false,
             debugMode = this[KEY_DEBUG] ?: false,
         )
     }

@@ -30,11 +30,11 @@ class HomeViewModel @Inject constructor(
     }
 
     fun capabilityLabel(capability: DirectionCapability?): String = when (capability) {
-        DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "다채널 입력 가능. 마이크 간격은 가정값입니다."
+        DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "GCC-PHAT용 다채널 입력 가능. 마이크 간격은 가정값입니다."
         DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL ->
-            "앱에 전달되는 입력은 1채널입니다. S25처럼 마이크가 여러 개여도 방향 추정은 할 수 없고, 일반 자막으로 동작합니다."
+            "GCC-PHAT용 분리 채널은 없습니다. 화자 자막은 입 움직임으로 동작합니다."
         DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS ->
-            "채널이 분리되지 않습니다. 방향 추정 없이 일반 자막으로 동작합니다."
+            "채널이 분리되지 않아 GCC-PHAT는 꺼집니다. 화자 자막은 입 움직임으로 동작합니다."
         DirectionCapability.FAILED -> "마이크를 열지 못했습니다."
         DirectionCapability.UNKNOWN, null -> "아직 확인하지 않았습니다."
     }

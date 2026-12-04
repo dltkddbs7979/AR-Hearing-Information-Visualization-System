@@ -1,6 +1,8 @@
 package com.example.augmented_reality.domain.usecase
 
+import com.example.augmented_reality.core.matching.ActiveSpeakerMatcher
 import com.example.augmented_reality.core.matching.SpeakerMatchingEngine
+import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.domain.model.AudioDirection
 import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.SpeakerMatch
@@ -20,6 +22,7 @@ data class MatchRequest(
 
 class MatchSpeakerUseCase @Inject constructor(
     private val engine: SpeakerMatchingEngine,
+    private val visual: ActiveSpeakerMatcher,
 ) {
     fun execute(request: MatchRequest): SpeakerMatch {
         return engine.match(
@@ -31,5 +34,11 @@ class MatchSpeakerUseCase @Inject constructor(
             forceGlobal = request.subtitleMode == SubtitleMode.GLOBAL,
             now = request.now,
         )
+    }
+
+    fun executeVisual(request: VisualMatchRequest): SpeakerMatch = visual.match(request)
+
+    fun resetVisual() {
+        visual.reset()
     }
 }

@@ -12,6 +12,8 @@ import com.example.augmented_reality.core.util.MonotonicClock
 import com.example.augmented_reality.domain.model.RecognitionPhase
 import com.example.augmented_reality.domain.model.RecognitionStatus
 import com.example.augmented_reality.domain.model.SpeechSegment
+import com.example.augmented_reality.domain.model.VoiceActivity
+import com.example.augmented_reality.domain.model.VoiceCue
 import com.example.augmented_reality.domain.repository.SpeechRecognitionRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -33,8 +35,10 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _segment = MutableStateFlow<SpeechSegment?>(null)
     private val _status = MutableStateFlow(RecognitionStatus())
+    private val _voice = MutableStateFlow(VoiceActivity())
     override val segment: StateFlow<SpeechSegment?> = _segment
     override val status: StateFlow<RecognitionStatus> = _status
+    override val voice: StateFlow<VoiceActivity> = _voice
 
     private var recognizer: SpeechRecognizer? = null
     private var running = false
@@ -44,6 +48,8 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
     private var nextSpeechId = 1L
     private var activeSpeechId = 0L
     private var utteranceStart = 0L
+    private var firstPartialAt = 0L
+    private var partialLatencyMs = -1L
     private var consecutiveFailures = 0
     private var restartJob: Job? = null
 
@@ -51,7 +57,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         this.languageTag = languageTag
         if (running) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            _status.value = RecognitionStatus(
+            _status.value = status(
                 phase = RecognitionPhase.UNAVAILABLE,
                 message = "이 기기에서 음성 인식 서비스를 사용할 수 없습니다.",
             )
@@ -87,13 +93,14 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         listening = false
         restartJob?.cancel()
         activeSpeechId = 0L
+        markSpeechInactive(clock.elapsedRealtimeMs())
         try {
             recognizer?.stopListening()
         } catch (error: Exception) {
             Log.w(TAG, "음성 인식 중지에 실패했습니다.", error)
         }
         destroyRecognizer()
-        _status.value = RecognitionStatus(phase = RecognitionPhase.IDLE, message = "음성 인식 중지")
+        _status.value = status(phase = RecognitionPhase.IDLE, message = "음성 인식 중지")
     }
 
     private fun createRecognizer() {
@@ -128,10 +135,13 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         try {
             listening = true
             recognizer?.startListening(intent)
-            _status.value = RecognitionStatus(
+            _status.value = status(
                 phase = RecognitionPhase.LISTENING,
-                message = if (usingOnDevice) "온디바이스 인식" else "음성 인식 서비스",
-                usingOnDevice = usingOnDevice,
+                message = if (usingOnDevice) {
+                    "온디바이스 인식"
+                } else {
+                    "음성 인식 서비스. 이 기기는 온디바이스 인식이 없어 네트워크를 쓸 수 있습니다."
+                },
             )
         } catch (error: Exception) {
             listening = false
@@ -144,10 +154,9 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         if (!running) return
         if (failure) consecutiveFailures += 1 else consecutiveFailures = 0
         if (consecutiveFailures >= 6) {
-            _status.value = RecognitionStatus(
+            _status.value = status(
                 phase = RecognitionPhase.ERROR,
                 message = "음성 인식을 여러 번 재시작하지 못했습니다.",
-                usingOnDevice = usingOnDevice,
                 recoverable = true,
             )
             return
@@ -182,8 +191,52 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         if (activeSpeechId == 0L) {
             activeSpeechId = nextSpeechId++
             utteranceStart = now
+            firstPartialAt = 0L
+            partialLatencyMs = -1L
         }
     }
+
+    private fun markSpeechActive(now: Long) {
+        val current = _voice.value
+        if (current.active) {
+            _voice.value = current.copy(timestamp = now, cue = VoiceCue.LEVEL)
+            return
+        }
+        _voice.value = VoiceActivity(
+            active = true,
+            rmsDb = current.rmsDb,
+            timestamp = now,
+            cue = VoiceCue.STARTED,
+            source = "SpeechRecognizer",
+        )
+    }
+
+    private fun markSpeechInactive(now: Long) {
+        val current = _voice.value
+        if (!current.active && current.cue == VoiceCue.ENDED) return
+        _voice.value = VoiceActivity(
+            active = false,
+            rmsDb = current.rmsDb,
+            timestamp = now,
+            cue = VoiceCue.ENDED,
+            source = "SpeechRecognizer",
+        )
+    }
+
+    private fun status(
+        phase: RecognitionPhase,
+        message: String,
+        recoverable: Boolean = false,
+        micConflict: Boolean = false,
+    ) = RecognitionStatus(
+        phase = phase,
+        message = message,
+        usingOnDevice = usingOnDevice,
+        recoverable = recoverable,
+        micConflict = micConflict,
+        backend = "SpeechRecognizer",
+        partialLatencyMs = partialLatencyMs,
+    )
 
     private fun publish(text: String, isFinal: Boolean, confidence: Float, confidenceKnown: Boolean) {
         if (text.isBlank()) return
@@ -198,52 +251,68 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
             isFinal = isFinal,
             confidenceKnown = confidenceKnown,
         )
-        if (isFinal) activeSpeechId = 0L
+        if (isFinal) {
+            activeSpeechId = 0L
+            markSpeechInactive(now)
+        } else {
+            markSpeechActive(now)
+            if (firstPartialAt == 0L) {
+                firstPartialAt = now
+                partialLatencyMs = (now - utteranceStart).coerceAtLeast(0L)
+            }
+        }
     }
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            _status.value = RecognitionStatus(
+            _status.value = status(
                 phase = RecognitionPhase.LISTENING,
                 message = if (usingOnDevice) "온디바이스로 듣는 중" else "듣는 중",
-                usingOnDevice = usingOnDevice,
             )
         }
 
         override fun onBeginningOfSpeech() {
-            ensureUtterance(clock.elapsedRealtimeMs())
-            _status.value = RecognitionStatus(
+            val now = clock.elapsedRealtimeMs()
+            ensureUtterance(now)
+            markSpeechActive(now)
+            _status.value = status(
                 phase = RecognitionPhase.SPEAKING,
                 message = "발화 감지",
-                usingOnDevice = usingOnDevice,
             )
         }
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            val current = _voice.value
+            _voice.value = current.copy(
+                rmsDb = rmsdB,
+                timestamp = clock.elapsedRealtimeMs(),
+                cue = VoiceCue.LEVEL,
+            )
+        }
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
             listening = false
-            _status.value = RecognitionStatus(
+            markSpeechInactive(clock.elapsedRealtimeMs())
+            _status.value = status(
                 phase = RecognitionPhase.SPEAKING,
                 message = "인식 결과 대기",
-                usingOnDevice = usingOnDevice,
             )
         }
 
         override fun onError(error: Int) {
             if (!running) return
             listening = false
+            markSpeechInactive(clock.elapsedRealtimeMs())
             val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
             val micConflict = error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
             val message = errorMessage(error)
             Log.w(TAG, "SpeechRecognizer error=$error $message")
             if (!quiet) {
-                _status.value = RecognitionStatus(
+                _status.value = status(
                     phase = RecognitionPhase.ERROR,
                     message = message,
-                    usingOnDevice = usingOnDevice,
                     recoverable = error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
                     micConflict = micConflict,
                 )

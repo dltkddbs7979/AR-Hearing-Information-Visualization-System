@@ -8,6 +8,8 @@ import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.FrameStats
 import com.example.augmented_reality.domain.model.RecognitionStatus
 import com.example.augmented_reality.domain.model.SpeechSegment
+import com.example.augmented_reality.domain.model.TimedMouthSample
+import com.example.augmented_reality.domain.model.VoiceActivity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -15,11 +17,13 @@ interface FaceRepository {
     val tracks: StateFlow<List<FaceTrack>>
     val frameStats: StateFlow<FrameStats>
     fun reset()
+    fun recentMouth(sinceMs: Long): List<TimedMouthSample>
 }
 
 interface SpeechRecognitionRepository {
     val segment: StateFlow<SpeechSegment?>
     val status: StateFlow<RecognitionStatus>
+    val voice: StateFlow<VoiceActivity>
     fun start(languageTag: String)
     fun stop()
     fun updateLanguage(languageTag: String)

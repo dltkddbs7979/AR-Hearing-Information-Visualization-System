@@ -72,7 +72,7 @@ fun ConversationScreen(
     val latestPreview = rememberUpdatedState(previewView)
     val latestCameraGranted = rememberUpdatedState(cameraGranted)
     LaunchedEffect(Unit) {
-        if (cameraGranted && micGranted) viewModel.startSession()
+        if (micGranted) viewModel.startSession()
     }
     LaunchedEffect(previewView, orientation, cameraGranted) {
         val view = previewView ?: return@LaunchedEffect
@@ -152,13 +152,13 @@ fun ConversationScreen(
                     }
                 }
             }
-            if (ui.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL) {
+            if (ui.settings.directionEstimationEnabled && ui.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL) {
                 Text(
                     text = ui.audioNote.ifBlank { capabilityText(ui.capability) },
                     color = Amber,
                     fontSize = 13.sp,
                 )
-            } else if (ui.direction.geometryAssumed) {
+            } else if (ui.settings.directionEstimationEnabled && ui.direction.geometryAssumed && ui.audioNote.isNotBlank()) {
                 Text(
                     text = ui.audioNote,
                     color = Amber,
@@ -233,20 +233,19 @@ private fun capabilityText(capability: DirectionCapability): String = when (capa
     DirectionCapability.UNKNOWN -> "방향 추정 지원 여부를 확인하는 중입니다."
     DirectionCapability.SUPPORTED_MULTI_CHANNEL -> "다채널 방향 추정"
     DirectionCapability.UNSUPPORTED_SINGLE_CHANNEL ->
-        "이 폰은 마이크가 여러 개여도 앱에는 합쳐진 1채널만 줍니다. 분리된 신호가 없어 방향 추정은 하지 않고 일반 자막을 사용합니다."
+        "GCC-PHAT용 분리 채널이 없습니다. 화자 자막은 입 움직임과 음성 구간으로 계속 시도합니다."
     DirectionCapability.UNSUPPORTED_DUPLICATE_CHANNELS ->
-        "두 채널이 같은 신호라 방향 추정을 하지 않습니다. 일반 자막을 사용합니다."
+        "두 채널이 같은 신호라 GCC-PHAT는 꺼집니다. 화자 자막은 입 움직임과 음성 구간으로 계속 시도합니다."
     DirectionCapability.FAILED -> "마이크를 열지 못했습니다. 얼굴 검출과 음성 인식은 가능한 범위에서 유지합니다."
 }
 
 private fun statusLine(ui: ConversationUiState): String {
     val recognition = ui.recognition.message.ifBlank { "음성 인식 대기" }
-    val direction = if (ui.direction.isValid) {
-        "방위 ${ui.direction.azimuth.toInt()}°"
+    return if (ui.direction.isValid) {
+        "$recognition · 방위 ${ui.direction.azimuth.toInt()}°"
     } else {
-        "방향 없음"
+        recognition
     }
-    return "$recognition · $direction"
 }
 
 private fun speakerLine(ui: ConversationUiState): String {
@@ -259,21 +258,26 @@ private fun speakerLine(ui: ConversationUiState): String {
         MatchingStatus.DIRECTION_UNAVAILABLE -> "방향을 쓸 수 없어 일반 자막"
         MatchingStatus.NO_FACE -> "얼굴이 없어 일반 자막"
         MatchingStatus.COORDINATE_INVALID -> "화면 좌표가 아직 준비되지 않음"
+        MatchingStatus.VOICE_INACTIVE -> "음성과 맞지 않아 일반 자막"
+        MatchingStatus.MOUTH_REJECTED -> "입 모양이 불명확해 일반 자막"
     }
     return "$who · 점수 ${(match.matchingConfidence * 100).toInt()}%"
 }
 
 private fun debugText(ui: ConversationUiState): String {
     val faces = ui.faces.joinToString("\n") { face ->
-        "id=${face.trackId} state=${face.state} center=${face.screenCenterX?.toInt()},${face.screenCenterY?.toInt()} hits=${face.hitCount}"
+        "id=${face.trackId} state=${face.state} q=${"%.2f".format(face.mouthQuality)} motion=${"%.3f".format(face.mouthMotionScore)} sustained=${face.mouthSustained} h=${face.boundingBox.height.toInt()} hits=${face.hitCount}"
     }
+    val latency = if (ui.recognition.partialLatencyMs >= 0) "${ui.recognition.partialLatencyMs}ms" else "-"
     return buildString {
         appendLine("faces=${ui.frameStats.faceCount} fps=${"%.1f".format(ui.frameStats.fps)} process=${ui.frameStats.lastProcessMs}ms")
         appendLine("analysis=${ui.frameStats.analysisWidth}x${ui.frameStats.analysisHeight} rot=${ui.frameStats.rotationDegrees}")
+        appendLine("asr=${ui.recognition.backend} onDevice=${ui.recognition.usingOnDevice} partialLatency=$latency")
+        appendLine("vad=${ui.voice.active} rms=${"%.1f".format(ui.voice.rmsDb)} source=${ui.voice.source}")
         appendLine("azimuth=${ui.direction.azimuth} raw=${ui.direction.rawAzimuth} conf=${ui.direction.confidence}")
         appendLine("method=${ui.direction.estimationMethod} valid=${ui.direction.isValid} assumed=${ui.direction.geometryAssumed}")
         appendLine("capability=${ui.capability} source=${ui.profile?.selectedSource} ch=${ui.profile?.channelCount}")
-        appendLine("match=${ui.match?.matchingStatus} track=${ui.match?.trackId}")
+        appendLine("match=${ui.match?.matchingStatus} track=${ui.match?.trackId} score=${ui.match?.matchingConfidence}")
         appendLine("speech=${ui.anchors.joinToString(" | ") { it.text }}")
         if (ui.direction.estimationMethod == EstimationMethod.GCC_PHAT) {
             appendLine("gcc-phat")

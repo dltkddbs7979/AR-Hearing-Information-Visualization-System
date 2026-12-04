@@ -4,10 +4,12 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.augmented_reality.core.audio.DirectionWindow
 import com.example.augmented_reality.core.coordinate.CoordinateMapper
 import com.example.augmented_reality.core.matching.SubtitlePresenter
+import com.example.augmented_reality.core.matching.VisualMatchRequest
+import com.example.augmented_reality.core.matching.VoiceActivityWindow
 import com.example.augmented_reality.data.camera.CameraXController
+import com.example.augmented_reality.domain.model.ActiveSpeakerConfig
 import com.example.augmented_reality.domain.model.AppSettings
 import com.example.augmented_reality.domain.model.AudioDirection
 import com.example.augmented_reality.domain.model.AudioInputProfile
@@ -16,15 +18,16 @@ import com.example.augmented_reality.domain.model.DirectionCapability
 import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.FrameStats
 import com.example.augmented_reality.domain.model.RecognitionStatus
+import com.example.augmented_reality.domain.model.MatchingStatus
 import com.example.augmented_reality.domain.model.SpeakerMatch
 import com.example.augmented_reality.domain.model.SpeechSegment
 import com.example.augmented_reality.domain.model.SubtitleAnchor
 import com.example.augmented_reality.domain.model.ViewGeometry
+import com.example.augmented_reality.domain.model.VoiceActivity
 import com.example.augmented_reality.domain.repository.AudioDirectionRepository
 import com.example.augmented_reality.domain.repository.FaceRepository
 import com.example.augmented_reality.domain.repository.SettingsRepository
 import com.example.augmented_reality.domain.repository.SpeechRecognitionRepository
-import com.example.augmented_reality.domain.usecase.MatchRequest
 import com.example.augmented_reality.domain.usecase.MatchSpeakerUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -45,6 +48,7 @@ data class ConversationUiState(
     val camera: CameraStatus = CameraStatus(),
     val frameStats: FrameStats = FrameStats(),
     val profile: AudioInputProfile? = null,
+    val voice: VoiceActivity = VoiceActivity(),
 )
 
 @HiltViewModel
@@ -55,9 +59,10 @@ class ConversationViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val camera: CameraXController,
     private val matchSpeaker: MatchSpeakerUseCase,
+    private val speakerConfig: ActiveSpeakerConfig,
 ) : ViewModel() {
     private val presenter = SubtitlePresenter()
-    private val directionWindow = DirectionWindow()
+    private val voiceWindow = VoiceActivityWindow()
     private val _ui = MutableStateFlow(ConversationUiState())
     val ui: StateFlow<ConversationUiState> = _ui
 
@@ -70,6 +75,8 @@ class ConversationViewModel @Inject constructor(
     private var latestSegment: SpeechSegment? = null
     private var latestStats = FrameStats()
     private var latestSettings = AppSettings()
+    private var latestVoice = VoiceActivity()
+    private var voiceActive = false
     private var lastAlignedKey: String? = null
 
     init {
@@ -87,7 +94,12 @@ class ConversationViewModel @Inject constructor(
         viewModelScope.launch {
             facesRepository.tracks.collect {
                 latestFaces = it
-                reposition()
+                val segment = latestSegment
+                if (segment != null && !segment.isFinal) {
+                    alignSpeech(segment, force = true)
+                } else {
+                    reposition()
+                }
             }
         }
         viewModelScope.launch {
@@ -104,6 +116,19 @@ class ConversationViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            speech.voice.collect { voice ->
+                latestVoice = voice
+                if (voice.timestamp > 0L && voice.active != voiceActive) {
+                    voiceWindow.onVoice(voice.active, voice.timestamp)
+                    voiceActive = voice.active
+                    val segment = latestSegment
+                    if (segment != null && !segment.isFinal) alignSpeech(segment, force = true)
+                } else {
+                    _ui.update { it.copy(voice = voice) }
+                }
+            }
+        }
+        viewModelScope.launch {
             speech.status.collect { status ->
                 _ui.update { it.copy(recognition = status) }
                 if (status.micConflict && !handedMicToSpeech) {
@@ -116,7 +141,6 @@ class ConversationViewModel @Inject constructor(
         viewModelScope.launch {
             audio.direction.collect { direction ->
                 latestDirection = direction
-                directionWindow.add(direction)
                 val segment = latestSegment
                 if (segment != null && !segment.isFinal) {
                     alignSpeech(segment, force = true)
@@ -153,7 +177,9 @@ class ConversationViewModel @Inject constructor(
         handedMicToSpeech = !latestSettings.directionEstimationEnabled
         facesRepository.reset()
         presenter.clear()
-        directionWindow.clear()
+        voiceWindow.clear()
+        voiceActive = false
+        matchSpeaker.resetVisual()
         audio.start(latestSettings.directionEstimationEnabled)
         speech.start(latestSettings.languageTag)
     }
@@ -199,25 +225,19 @@ class ConversationViewModel @Inject constructor(
             return
         }
         if (!geometry.isValid) {
-            publish()
+            publishGlobal(segment)
             return
         }
         lastAlignedKey = key
         val now = segment.endTimestamp
         val faces = screenFaces(geometry)
-        val direction = selectedDirection(segment)
-        val azimuths = faceAzimuths(faces, geometry)
-        val adjusted = if (direction.isValid && !geometry.fovCalibrated) {
-            direction.copy(confidence = direction.confidence * 0.85f)
-        } else {
-            direction
-        }
-        val match = matchSpeaker.execute(
-            MatchRequest(
+        val since = segment.startTimestamp - speakerConfig.timingPadMs - speakerConfig.historyMs
+        val match = matchSpeaker.executeVisual(
+            VisualMatchRequest(
                 speech = segment,
                 faces = faces,
-                direction = adjusted,
-                faceAzimuths = azimuths,
+                mouthSamples = facesRepository.recentMouth(since),
+                voice = voiceWindow.snapshot(now),
                 coordinateValid = geometry.isValid,
                 subtitleMode = latestSettings.subtitleMode,
                 now = now,
@@ -232,6 +252,36 @@ class ConversationViewModel @Inject constructor(
                 match = match,
                 direction = latestDirection,
                 settings = latestSettings,
+                frameStats = latestStats,
+                voice = latestVoice,
+            )
+        }
+    }
+
+    private fun publishGlobal(segment: SpeechSegment) {
+        val now = segment.endTimestamp
+        val fallback = ViewGeometry(
+            analysisWidth = 1,
+            analysisHeight = 1,
+            rotationDegrees = 0,
+            viewWidth = viewWidth.coerceAtLeast(2f),
+            viewHeight = viewHeight.coerceAtLeast(2f),
+            mirrored = false,
+        )
+        val match = SpeakerMatch(
+            speechId = segment.speechId,
+            trackId = null,
+            matchingConfidence = 0f,
+            matchingTimestamp = now,
+            matchingStatus = MatchingStatus.NO_FACE,
+        )
+        presenter.onSpeech(segment, match, emptyList(), fallback, now)
+        _ui.update {
+            it.copy(
+                anchors = presenter.snapshot(now),
+                match = match,
+                settings = latestSettings,
+                voice = latestVoice,
                 frameStats = latestStats,
             )
         }
@@ -265,18 +315,6 @@ class ConversationViewModel @Inject constructor(
 
     private fun screenFaces(geometry: ViewGeometry): List<FaceTrack> {
         return latestFaces.map { CoordinateMapper.toScreen(it, geometry) }
-    }
-
-    private fun faceAzimuths(faces: List<FaceTrack>, geometry: ViewGeometry): Map<Long, Float> {
-        return faces.mapNotNull { face ->
-            val center = face.screenCenterX ?: return@mapNotNull null
-            val azimuth = CoordinateMapper.faceAzimuthDegrees(center, geometry) ?: return@mapNotNull null
-            face.trackId to azimuth
-        }.toMap()
-    }
-
-    private fun selectedDirection(segment: SpeechSegment): AudioDirection {
-        return directionWindow.aggregate(segment.startTimestamp, segment.endTimestamp) ?: latestDirection
     }
 
     private fun geometry(): ViewGeometry {

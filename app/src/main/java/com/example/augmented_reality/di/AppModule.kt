@@ -8,6 +8,7 @@ import com.example.augmented_reality.data.camera.FaceRepositoryImpl
 import com.example.augmented_reality.data.recognition.SpeechRecognitionRepositoryImpl
 import com.example.augmented_reality.data.repository.SettingsRepositoryImpl
 import com.example.augmented_reality.data.util.SystemMonotonicClock
+import com.example.augmented_reality.domain.model.ActiveSpeakerConfig
 import com.example.augmented_reality.domain.model.MatchingWeights
 import com.example.augmented_reality.domain.repository.AudioDirectionRepository
 import com.example.augmented_reality.domain.repository.FaceRepository
@@ -30,6 +31,10 @@ object AppModule {
     @Provides
     @Singleton
     fun provideWeights(): MatchingWeights = MatchingWeights()
+
+    @Provides
+    @Singleton
+    fun provideActiveSpeakerConfig(): ActiveSpeakerConfig = ActiveSpeakerConfig()
 
     @Provides
     @Singleton

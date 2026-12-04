@@ -63,6 +63,12 @@ data class FaceTrack(
     val screenBox: BoundingBox? = null,
     val screenCenterX: Float? = null,
     val screenCenterY: Float? = null,
+    val mouthOpenness: Float = 0f,
+    val mouthWidthPx: Float = 0f,
+    val mouthPointCount: Int = 0,
+    val mouthMotionScore: Float = 0f,
+    val mouthQuality: Float = 0f,
+    val mouthSustained: Boolean = false,
 )
 
 data class SpeechSegment(
@@ -112,6 +118,8 @@ enum class MatchingStatus {
     DIRECTION_UNAVAILABLE,
     COORDINATE_INVALID,
     GLOBAL_MODE,
+    VOICE_INACTIVE,
+    MOUTH_REJECTED,
 }
 
 data class SpeakerMatch(
@@ -145,8 +153,33 @@ data class AppSettings(
     val fontSizeSp: Float = 20f,
     val backgroundAlpha: Float = 0.78f,
     val languageTag: String = "ko-KR",
-    val directionEstimationEnabled: Boolean = true,
+    val directionEstimationEnabled: Boolean = false,
     val debugMode: Boolean = false,
+)
+
+data class ActiveSpeakerConfig(
+    val minFaceHeightPx: Float = 36f,
+    val minMouthWidthPx: Float = 10f,
+    val referenceFaceHeightPx: Float = 96f,
+    val referenceMouthWidthPx: Float = 28f,
+    val minMouthQuality: Float = 0.35f,
+    val minMotion: Float = 0.08f,
+    val motionSmoothing: Float = 0.45f,
+    val headMotionShiftRatio: Float = 0.18f,
+    val minSustainedMs: Long = 280L,
+    val timingPadMs: Long = 250L,
+    val minTalkingSamples: Int = 3,
+    val overlapWeight: Float = 0.50f,
+    val persistenceWeight: Float = 0.20f,
+    val qualityWeight: Float = 0.20f,
+    val stabilityWeight: Float = 0.10f,
+    val minAcceptScore: Float = 0.62f,
+    val soloConfidenceLift: Float = 0.70f,
+    val minScoreGap: Float = 0.12f,
+    val switchMargin: Float = 0.18f,
+    val switchHoldMs: Long = 500L,
+    val historyMs: Long = 2_500L,
+    val analysisIntervalMs: Long = 120L,
 )
 
 data class MatchingWeights(
@@ -236,6 +269,35 @@ data class RecognitionStatus(
     val usingOnDevice: Boolean = false,
     val recoverable: Boolean = false,
     val micConflict: Boolean = false,
+    val backend: String = "SpeechRecognizer",
+    val partialLatencyMs: Long = -1L,
+)
+
+enum class VoiceCue {
+    LEVEL,
+    STARTED,
+    ENDED,
+}
+
+data class VoiceActivity(
+    val active: Boolean = false,
+    val rmsDb: Float = -96f,
+    val timestamp: Long = 0L,
+    val cue: VoiceCue = VoiceCue.LEVEL,
+    val source: String = "SpeechRecognizer",
+)
+
+data class VoiceInterval(
+    val startMs: Long,
+    val endMs: Long,
+)
+
+data class TimedMouthSample(
+    val trackId: Long,
+    val timestamp: Long,
+    val motion: Float,
+    val quality: Float,
+    val sustained: Boolean,
 )
 
 data class CameraStatus(
@@ -247,4 +309,7 @@ data class Detection(
     val box: BoundingBox,
     val sourceTrackingId: Int?,
     val confidence: Float,
+    val mouthOpenness: Float? = null,
+    val mouthWidthPx: Float = 0f,
+    val mouthPointCount: Int = 0,
 )

@@ -7,13 +7,20 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.example.augmented_reality.core.util.MonotonicClock
 import com.example.augmented_reality.core.vision.FaceTracker
+import com.example.augmented_reality.core.vision.MouthGeometry
+import com.example.augmented_reality.core.vision.MouthMotionTracker
+import com.example.augmented_reality.core.vision.MouthPoint
+import com.example.augmented_reality.domain.model.ActiveSpeakerConfig
 import com.example.augmented_reality.domain.model.BoundingBox
 import com.example.augmented_reality.domain.model.Detection
 import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.FrameStats
+import com.example.augmented_reality.domain.model.TimedMouthSample
 import com.example.augmented_reality.domain.repository.FaceRepository
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.util.concurrent.ExecutorService
@@ -26,8 +33,10 @@ import kotlinx.coroutines.flow.StateFlow
 @Singleton
 class FaceRepositoryImpl @Inject constructor(
     private val clock: MonotonicClock,
+    private val speakerConfig: ActiveSpeakerConfig,
 ) : FaceRepository {
     private val tracker = FaceTracker()
+    private val mouthMotion = MouthMotionTracker(speakerConfig)
     private val _tracks = MutableStateFlow<List<FaceTrack>>(emptyList())
     private val _frameStats = MutableStateFlow(FrameStats())
     override val tracks: StateFlow<List<FaceTrack>> = _tracks
@@ -54,9 +63,12 @@ class FaceRepositoryImpl @Inject constructor(
         mirrored = value
     }
 
+    override fun recentMouth(sinceMs: Long): List<TimedMouthSample> = mouthMotion.recent(sinceMs)
+
     override fun reset() {
         acceptingFrames = true
         tracker.reset()
+        mouthMotion.reset()
         _tracks.value = emptyList()
         framesInWindow = 0
         windowStart = 0L
@@ -66,6 +78,7 @@ class FaceRepositoryImpl @Inject constructor(
     fun shutdown() {
         acceptingFrames = false
         tracker.reset()
+        mouthMotion.reset()
         _tracks.value = emptyList()
         val runningDetector = detector
         detector = null
@@ -83,10 +96,11 @@ class FaceRepositoryImpl @Inject constructor(
     private fun detector(): FaceDetector {
         return detector ?: FaceDetection.getClient(
             FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                 .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
-                .setMinFaceSize(0.12f)
+                .setMinFaceSize(0.08f)
                 .enableTracking()
                 .build(),
         ).also { detector = it }
@@ -107,7 +121,7 @@ class FaceRepositoryImpl @Inject constructor(
             framesInWindow = 0
             windowStart = now
         }
-        val tracks = tracker.update(detections, now, width, height)
+        val tracks = mouthMotion.annotate(tracker.update(detections, now, width, height), now)
         _tracks.value = tracks
         _frameStats.value = FrameStats(
             fps = fps,
@@ -122,13 +136,21 @@ class FaceRepositoryImpl @Inject constructor(
     }
 
     private inner class FaceAnalyzer : ImageAnalysis.Analyzer {
+        private var lastAcceptedMs = 0L
+
         @OptIn(ExperimentalGetImage::class)
         override fun analyze(imageProxy: ImageProxy) {
+            val now = clock.elapsedRealtimeMs()
+            if (now - lastAcceptedMs < speakerConfig.analysisIntervalMs) {
+                imageProxy.close()
+                return
+            }
             val mediaImage = imageProxy.image
             if (mediaImage == null) {
                 imageProxy.close()
                 return
             }
+            lastAcceptedMs = now
             val width = imageProxy.width
             val height = imageProxy.height
             val rotation = imageProxy.imageInfo.rotationDegrees
@@ -137,19 +159,7 @@ class FaceRepositoryImpl @Inject constructor(
             detector().process(input)
                 .addOnSuccessListener { faces ->
                     if (!acceptingFrames) return@addOnSuccessListener
-                    val detections = faces.map { face ->
-                        val box = face.boundingBox
-                        Detection(
-                            box = BoundingBox(
-                                left = box.left.toFloat(),
-                                top = box.top.toFloat(),
-                                right = box.right.toFloat(),
-                                bottom = box.bottom.toFloat(),
-                            ),
-                            sourceTrackingId = face.trackingId,
-                            confidence = 0.85f,
-                        )
-                    }
+                    val detections = faces.map { face -> detectionOf(face) }
                     publish(detections, width, height, rotation, clock.elapsedRealtimeMs() - started)
                 }
                 .addOnFailureListener { error ->
@@ -161,6 +171,31 @@ class FaceRepositoryImpl @Inject constructor(
                     imageProxy.close()
                 }
         }
+    }
+
+    private fun detectionOf(face: Face): Detection {
+        val box = face.boundingBox
+        val mouth = MouthGeometry.measure(
+            upperLipBottom = contour(face, FaceContour.UPPER_LIP_BOTTOM),
+            lowerLipTop = contour(face, FaceContour.LOWER_LIP_TOP),
+        )
+        return Detection(
+            box = BoundingBox(
+                left = box.left.toFloat(),
+                top = box.top.toFloat(),
+                right = box.right.toFloat(),
+                bottom = box.bottom.toFloat(),
+            ),
+            sourceTrackingId = face.trackingId,
+            confidence = 0.85f,
+            mouthOpenness = mouth?.openness,
+            mouthWidthPx = mouth?.widthPx ?: 0f,
+            mouthPointCount = mouth?.pointCount ?: 0,
+        )
+    }
+
+    private fun contour(face: Face, type: Int): List<MouthPoint> {
+        return face.getContour(type)?.points?.map { MouthPoint(it.x, it.y) }.orEmpty()
     }
 
     private companion object {

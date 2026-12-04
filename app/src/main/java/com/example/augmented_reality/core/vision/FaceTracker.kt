@@ -77,7 +77,7 @@ class FaceTracker(
                 hitCount = 1,
                 lastSeenMs = timestampMs,
                 state = TrackState.ACTIVE,
-            )
+            ).also { applyMouth(it, detection) }
         }
 
         for (index in tracks.lastIndex downTo 0) {
@@ -100,6 +100,18 @@ class FaceTracker(
         track.hitCount += 1
         track.lastSeenMs = timestampMs
         track.state = TrackState.ACTIVE
+        applyMouth(track, detection)
+    }
+
+    private fun applyMouth(track: TrackedFace, detection: Detection) {
+        val openness = detection.mouthOpenness
+        if (openness == null) {
+            track.mouthPointCount = 0
+            return
+        }
+        track.mouthOpenness = openness
+        track.mouthWidthPx = detection.mouthWidthPx
+        track.mouthPointCount = detection.mouthPointCount
     }
 
     private fun pairCost(trackBox: BoundingBox, detectionBox: BoundingBox, distanceLimit: Float): Double {
@@ -118,6 +130,9 @@ class FaceTracker(
         var hitCount: Int,
         var lastSeenMs: Long,
         var state: TrackState,
+        var mouthOpenness: Float = 0f,
+        var mouthWidthPx: Float = 0f,
+        var mouthPointCount: Int = 0,
     ) {
         fun toFaceTrack(): FaceTrack {
             val active = state == TrackState.ACTIVE
@@ -132,6 +147,9 @@ class FaceTracker(
                 state = state,
                 hitCount = hitCount,
                 sourceTrackingId = sourceTrackingId,
+                mouthOpenness = mouthOpenness,
+                mouthWidthPx = mouthWidthPx,
+                mouthPointCount = mouthPointCount,
             )
         }
     }

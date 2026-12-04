@@ -60,7 +60,7 @@ fun SettingsScreen(
         Text("설정", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(8.dp))
         Text(
-            "일반 자막은 화면 아래에 문장만 보여 줍니다. 화자 위치 자막은 방향과 얼굴이 맞을 때만 얼굴 옆에 붙이고, 확신할 수 없으면 일반 자막으로 내려갑니다.",
+            "일반 자막은 화면 아래에 문장만 보여 줍니다. 화자 위치 자막은 입 움직임과 음성이 같은 시각에 맞는 얼굴 위에 붙이고, 확신할 수 없으면 일반 자막으로 내려갑니다.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
@@ -105,9 +105,14 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(12.dp))
         ToggleRow(
-            title = "방향 추정 사용",
+            title = "GCC-PHAT 방향 추정",
             checked = settings.directionEstimationEnabled,
             onCheckedChange = viewModel::setDirectionEnabled,
+        )
+        Text(
+            "기본은 꺼 둡니다. 켜면 음성 인식과 마이크가 겹칠 수 있습니다. 화자 자막은 이 스위치와 별도로 동작합니다.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
         )
         ToggleRow(
             title = "디버그 정보",

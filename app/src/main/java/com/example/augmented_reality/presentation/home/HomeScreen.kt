@@ -101,7 +101,7 @@ fun HomeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "카메라 속 얼굴 옆에 한국어 자막을 붙입니다. 방향 추정이 불가능한 폰에서는 화면 아래 일반 자막으로 동작합니다.",
+            text = "말하는 얼굴 위에 한국어 자막을 붙입니다. 입 움직임과 음성이 맞지 않거나 입이 잘 안 보이면 화면 아래 자막으로 둡니다.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

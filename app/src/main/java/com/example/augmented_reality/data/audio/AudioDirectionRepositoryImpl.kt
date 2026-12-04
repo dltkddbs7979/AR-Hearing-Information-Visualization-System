@@ -64,18 +64,22 @@ class AudioDirectionRepositoryImpl @Inject constructor(
         scope.launch {
             sessionMutex.withLock {
                 stopLocked()
+                if (!enabled) {
+                    _note.value = "GCC-PHAT 방향 추정은 꺼져 있습니다. 화자 자막은 입 움직임과 같은 시각의 음성으로 고릅니다."
+                    _direction.value = AudioDirection.invalid(
+                        clock.elapsedRealtimeMs(),
+                        EstimationMethod.UNSUPPORTED,
+                    )
+                    return@withLock
+                }
                 val opened = openBest()
                 val profile = profileOf(opened)
                 _profile.value = profile
                 _capability.value = profile.capability
                 Log.i(TAG, profile.report)
-                if (!enabled || profile.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL || opened == null) {
+                if (profile.capability != DirectionCapability.SUPPORTED_MULTI_CHANNEL || opened == null) {
                     opened?.release()
-                    _note.value = if (!enabled) {
-                        "방향 추정이 설정에서 꺼져 있습니다."
-                    } else {
-                        unsupportedNote(profile.capability)
-                    }
+                    _note.value = unsupportedNote(profile.capability)
                     _direction.value = AudioDirection.invalid(
                         clock.elapsedRealtimeMs(),
                         EstimationMethod.UNSUPPORTED,

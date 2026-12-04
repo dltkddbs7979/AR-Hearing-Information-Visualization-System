@@ -10,9 +10,9 @@ Real-time Audio Direction Estimation Based AR Hearing Information Visualization 
 
 1. 카메라로 얼굴을 추적한다.
 2. 한국어 발화를 부분 결과와 최종 결과로 인식한다.
-3. 마이크가 실제로 분리된 다채널 입력을 줄 때만 GCC-PHAT로 방위각을 계산하고, 그 방향과 가까운 얼굴에 자막을 붙인다.
+3. 얼굴 위 자막은 입 움직임이 음성 구간과 맞는 트랙에 붙인다. GCC-PHAT 방위각은 분리된 다채널이 있을 때만 따로 계산하고, 자막 위치를 정하는 데 쓰지 않는다.
 
-방향 추정 신뢰도가 낮거나 기기가 단일 채널이면 화자를 확정하지 않고 화면 아래 일반 자막으로 보여 준다.
+입 품질이 낮거나 음성과 맞지 않거나 후보가 비슷하면 화자를 확정하지 않고 화면 아래 일반 자막으로 보여 준다.
 
 ## 주요 기능
 
@@ -20,7 +20,8 @@ Real-time Audio Direction Estimation Based AR Hearing Information Visualization 
 - ML Kit Face Detection과 IoU/Hungarian 기반 Track ID 유지
 - `ko-KR` SpeechRecognizer, 부분 결과와 최종 결과, 오류 시 제한된 재시작
 - AudioRecord로 입력 장치, 소스, 샘플레이트, 채널 수를 로그와 화면에 표시
-- 독립된 2채널 이상일 때만 GCC-PHAT. 그 외에는 `UnsupportedDirectionEstimator`
+- 독립된 2채널 이상이고 설정에서 켠 경우에만 GCC-PHAT. 기본값은 꺼져 있다
+- ML Kit 입 윤곽과 `SpeechRecognizer` 발화 구간으로 활성 화자를 고른다. 한국어 모델 파일은 넣지 않는다
 - 얼굴의 화면 좌표를 가정 화각으로 방위각에 대응
 - 가중 점수 매칭. 기준 미달, 동점, 얼굴 없음, 좌표 미준비는 일반 자막
 - 일반 자막 / 화자 위치 자막 전환, 글자 크기, 배경 투명도, 디버그 표시
@@ -125,7 +126,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 하드웨어 제약
 
-- 대부분 스마트폰의 `AudioRecord`는 처리된 모노이거나, 스테레오라도 두 채널이 같은 신호다. 그때 GCC-PHAT는 돌리지 않는다.
+- 대부분 스마트폰의 `AudioRecord`는 처리된 모노이거나, 스테레오라도 두 채널이 같은 신호다. 그때 GCC-PHAT는 돌리지 않는다. 화자 자막은 그 경우에도 입 움직임과 음성 구간으로 시도한다.
 - 마이크 간격과 배열 축은 이 앱이 알 수 없다. 다채널이 열려도 방위각은 가정 간격 0.08m의 참고값이다.
 - `SpeechRecognizer`와 `AudioRecord`가 마이크를 동시에 못 여는 기기가 있다. 음성 인식이 `ERROR_AUDIO` 또는 busy를 내면 방향 추정을 끄고 자막과 얼굴 검출은 유지한다.
 - SpeechRecognizer 한 개는 겹친 발화를 화자별로 나누지 못한다. 애매하면 일반 자막으로 둔다.
