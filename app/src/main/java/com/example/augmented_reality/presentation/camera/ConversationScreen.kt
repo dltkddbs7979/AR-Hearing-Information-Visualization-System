@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,11 +48,13 @@ import com.example.augmented_reality.R
 import com.example.augmented_reality.domain.model.DirectionCapability
 import com.example.augmented_reality.domain.model.EstimationMethod
 import com.example.augmented_reality.domain.model.MatchingStatus
+import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.presentation.overlay.ArOverlay
 import com.example.augmented_reality.presentation.overlay.SubtitleBubble
 import com.example.augmented_reality.presentation.theme.Amber
 import com.example.augmented_reality.presentation.theme.Coral
 import com.example.augmented_reality.presentation.theme.Ink
+import com.example.augmented_reality.presentation.theme.PanelRaised
 
 @Composable
 fun ConversationScreen(
@@ -194,6 +197,11 @@ fun ConversationScreen(
                 ) {
                     Text(stringResource(R.string.end_conversation))
                 }
+                SubtitleModeButton(
+                    speakerAnchored = ui.settings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED,
+                    onClick = viewModel::toggleSubtitleMode,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
             }
             if (ui.settings.debugMode) {
                 Text(
@@ -217,6 +225,27 @@ fun ConversationScreen(
                 .padding(16.dp)
                 .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun SubtitleModeButton(
+    speakerAnchored: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = if (speakerAnchored) Amber else PanelRaised,
+        contentColor = if (speakerAnchored) Color(0xFF2A1D00) else Color.White,
+    ) {
+        Text(
+            text = if (speakerAnchored) "발화자" else "일반",
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }
 }

@@ -22,6 +22,7 @@ import com.example.augmented_reality.domain.model.MatchingStatus
 import com.example.augmented_reality.domain.model.SpeakerMatch
 import com.example.augmented_reality.domain.model.SpeechSegment
 import com.example.augmented_reality.domain.model.SubtitleAnchor
+import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.domain.model.ViewGeometry
 import com.example.augmented_reality.domain.model.VoiceActivity
 import com.example.augmented_reality.domain.repository.AudioDirectionRepository
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ConversationUiState(
     val faces: List<FaceTrack> = emptyList(),
@@ -78,6 +81,7 @@ class ConversationViewModel @Inject constructor(
     private var latestVoice = VoiceActivity()
     private var voiceActive = false
     private var lastAlignedKey: String? = null
+    private val subtitleModeMutex = Mutex()
 
     init {
         viewModelScope.launch {
@@ -85,10 +89,16 @@ class ConversationViewModel @Inject constructor(
                 val languageChanged = sessionStarted && settings.languageTag != latestSettings.languageTag
                 val directionChanged = sessionStarted &&
                     settings.directionEstimationEnabled != latestSettings.directionEstimationEnabled
+                val modeChanged = settings.subtitleMode != latestSettings.subtitleMode
                 latestSettings = settings
                 if (languageChanged) speech.updateLanguage(settings.languageTag)
                 if (directionChanged) audio.setEnabled(settings.directionEstimationEnabled)
-                publish()
+                if (modeChanged) {
+                    val segment = latestSegment
+                    if (segment != null) alignSpeech(segment, force = true) else publish()
+                } else {
+                    publish()
+                }
             }
         }
         viewModelScope.launch {
@@ -182,6 +192,21 @@ class ConversationViewModel @Inject constructor(
         matchSpeaker.resetVisual()
         audio.start(latestSettings.directionEstimationEnabled)
         speech.start(latestSettings.languageTag)
+    }
+
+    fun toggleSubtitleMode() {
+        viewModelScope.launch {
+            subtitleModeMutex.withLock {
+                settingsRepository.update { current ->
+                    val next = if (current.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
+                        SubtitleMode.GLOBAL
+                    } else {
+                        SubtitleMode.SPEAKER_ANCHORED
+                    }
+                    current.copy(subtitleMode = next)
+                }
+            }
+        }
     }
 
     fun retryRecognition() {
