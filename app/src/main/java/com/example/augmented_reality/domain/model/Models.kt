@@ -271,6 +271,7 @@ data class RecognitionStatus(
     val micConflict: Boolean = false,
     val backend: String = "SpeechRecognizer",
     val partialLatencyMs: Long = -1L,
+    val utteranceOpen: Boolean = false,
 )
 
 enum class VoiceCue {
@@ -303,6 +304,7 @@ data class TimedMouthSample(
 data class CameraStatus(
     val running: Boolean = false,
     val message: String = "",
+    val frontCamera: Boolean = false,
 )
 
 data class Detection(

@@ -77,11 +77,14 @@ fun ConversationScreen(
     LaunchedEffect(Unit) {
         if (micGranted) viewModel.startSession()
     }
-    LaunchedEffect(previewView, orientation, cameraGranted) {
+    LaunchedEffect(previewView, cameraGranted) {
         val view = previewView ?: return@LaunchedEffect
         if (cameraGranted && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             viewModel.bindCamera(lifecycleOwner, view)
         }
+    }
+    LaunchedEffect(orientation) {
+        viewModel.refreshCameraRotation()
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -119,12 +122,13 @@ fun ConversationScreen(
                     .fillMaxSize()
                     .onViewSize(viewModel),
             ) {
-                val bottomInset = with(density) { 210.dp.toPx() }
+                val bottomInset = with(density) { if (ui.listening) 210.dp.toPx() else 320.dp.toPx() }
                 ArOverlay(
                     faces = ui.faces,
                     anchors = ui.anchors,
                     activeTrackId = ui.match?.trackId,
                     showTrackIds = ui.settings.debugMode,
+                    namesByTrack = ui.namesByTrack,
                     fontSizeSp = ui.settings.fontSizeSp,
                     backgroundAlpha = ui.settings.backgroundAlpha,
                     bottomInsetPx = bottomInset,
@@ -140,6 +144,40 @@ fun ConversationScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!ui.listening) {
+                Text(ui.enrollmentMessage, color = Color.White, fontSize = 14.sp)
+                if (ui.enrolledNames.isNotEmpty()) {
+                    Text(ui.enrolledNames.joinToString(" · "), color = Amber, fontSize = 13.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = viewModel::enrollForegroundFace,
+                        enabled = !ui.enrolling && ui.enrolledCount < 2,
+                    ) {
+                        Text(if (ui.enrolling) "등록 중" else "친구 ${ui.enrolledCount + 1} 등록")
+                    }
+                    Button(
+                        onClick = viewModel::beginListening,
+                        enabled = ui.enrolledCount >= 2 && !ui.enrolling,
+                        colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                    ) {
+                        Text("대화 시작")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = viewModel::beginWithoutEnrollment, enabled = !ui.enrolling) {
+                        Text("등록 없이 시작")
+                    }
+                    if (ui.enrolledCount > 0) {
+                        Button(onClick = viewModel::clearEnrollment, enabled = !ui.enrolling) {
+                            Text("등록 지우기")
+                        }
+                    }
+                }
+            }
+            if (ui.matchingNote.isNotBlank()) {
+                Text(ui.matchingNote, color = Amber, fontSize = 13.sp)
+            }
             if (!cameraGranted || !micGranted) {
                 Text(
                     stringResource(R.string.permission_body),
@@ -216,16 +254,38 @@ fun ConversationScreen(
                 )
             }
         }
-        Text(
-            text = stringResource(R.string.project_title),
-            color = Color.White,
-            fontSize = 14.sp,
+        Row(
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(16.dp)
-                .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.project_title),
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            if (cameraGranted) {
+                Surface(
+                    onClick = viewModel::toggleCamera,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (ui.camera.frontCamera) Amber else Ink.copy(alpha = 0.55f),
+                    contentColor = if (ui.camera.frontCamera) Color(0xFF2A1D00) else Color.White,
+                ) {
+                    Text(
+                        text = if (ui.camera.frontCamera) "후면" else "셀카",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -280,9 +340,13 @@ private fun statusLine(ui: ConversationUiState): String {
 private fun speakerLine(ui: ConversationUiState): String {
     val match = ui.match ?: return "아직 연결할 발화가 없습니다."
     val who = when (match.matchingStatus) {
-        MatchingStatus.MATCHED -> "화자 #${match.trackId}"
+        MatchingStatus.MATCHED -> ui.activeSpeakerName.ifBlank { "화자 #${match.trackId}" }
         MatchingStatus.GLOBAL_MODE -> "일반 자막 모드"
-        MatchingStatus.AMBIGUOUS -> "후보가 비슷해 화자를 확정하지 않음"
+        MatchingStatus.AMBIGUOUS -> if (ui.enrolledCount >= 2) {
+            "두 사람이 겹쳐 말해 한 얼굴에 붙이지 않음"
+        } else {
+            "후보가 비슷해 화자를 확정하지 않음"
+        }
         MatchingStatus.LOW_CONFIDENCE -> "신뢰도가 낮아 화자를 확정하지 않음"
         MatchingStatus.DIRECTION_UNAVAILABLE -> "방향을 쓸 수 없어 일반 자막"
         MatchingStatus.NO_FACE -> "얼굴이 없어 일반 자막"

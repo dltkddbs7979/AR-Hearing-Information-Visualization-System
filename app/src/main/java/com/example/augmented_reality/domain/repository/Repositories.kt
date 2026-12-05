@@ -25,9 +25,11 @@ interface SpeechRecognitionRepository {
     val status: StateFlow<RecognitionStatus>
     val voice: StateFlow<VoiceActivity>
     fun start(languageTag: String)
+    fun startUtterance(languageTag: String)
     fun stop()
     fun updateLanguage(languageTag: String)
     fun retry()
+    fun cutUtterance()
 }
 
 interface AudioDirectionRepository {

@@ -50,6 +50,7 @@ class FaceRepositoryImpl @Inject constructor(
     private var windowStart = 0L
     private var framesInWindow = 0
     private var fps = 0f
+    private var lastRotation = Int.MIN_VALUE
     private var detector: FaceDetector? = null
     private var executor: ExecutorService? = null
 
@@ -114,6 +115,11 @@ class FaceRepositoryImpl @Inject constructor(
         processMs: Long,
     ) {
         val now = clock.elapsedRealtimeMs()
+        if (lastRotation != Int.MIN_VALUE && rotation != lastRotation) {
+            tracker.reset()
+            mouthMotion.reset()
+        }
+        lastRotation = rotation
         if (windowStart == 0L) windowStart = now
         framesInWindow += 1
         if (now - windowStart >= 1_000L) {

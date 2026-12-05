@@ -35,6 +35,7 @@ fun ArOverlay(
     anchors: List<SubtitleAnchor>,
     activeTrackId: Long?,
     showTrackIds: Boolean,
+    namesByTrack: Map<Long, String> = emptyMap(),
     fontSizeSp: Float,
     backgroundAlpha: Float,
     bottomInsetPx: Float,
@@ -56,6 +57,21 @@ fun ArOverlay(
                     size = Size(box.width, box.height),
                     cornerRadius = CornerRadius(18f, 18f),
                     style = Stroke(width = if (active) 7f else 3f),
+                )
+            }
+        }
+        if (namesByTrack.isNotEmpty()) {
+            faces.forEach { face ->
+                val box = face.screenBox ?: return@forEach
+                val name = namesByTrack[face.trackId] ?: return@forEach
+                Text(
+                    text = name,
+                    color = Amber,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.offset {
+                        IntOffset(box.left.toInt().coerceAtLeast(0), (box.top - 22f).toInt().coerceAtLeast(0))
+                    },
                 )
             }
         }

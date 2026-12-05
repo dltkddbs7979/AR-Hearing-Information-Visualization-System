@@ -45,6 +45,8 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
     private var listening = false
     private var languageTag = "ko-KR"
     private var usingOnDevice = false
+    private var allowOnDevice = true
+    private var onDeviceFailures = 0
     private var nextSpeechId = 1L
     private var activeSpeechId = 0L
     private var utteranceStart = 0L
@@ -52,9 +54,16 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
     private var partialLatencyMs = -1L
     private var consecutiveFailures = 0
     private var restartJob: Job? = null
+    private var lastText = ""
+    private var ignoreThroughText: String? = null
+    private var ignoreUntilMs = 0L
+    private var cutting = false
+    private var singleShot = false
+    private var utteranceOpen = false
 
     override fun start(languageTag: String) {
         this.languageTag = languageTag
+        singleShot = false
         if (running) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             _status.value = status(
@@ -63,6 +72,17 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
             )
             return
         }
+        running = true
+        consecutiveFailures = 0
+        createRecognizer()
+        startListening()
+    }
+
+    override fun startUtterance(languageTag: String) {
+        this.languageTag = languageTag
+        restartJob?.cancel()
+        singleShot = true
+        utteranceOpen = true
         running = true
         consecutiveFailures = 0
         createRecognizer()
@@ -84,13 +104,49 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
             start(languageTag)
             return
         }
+        restartJob?.cancel()
         cancelRecognizer()
-        scheduleRestart(delayMs = 300L, failure = false)
+        destroyRecognizer()
+        scheduleRestart(delayMs = 450L, failure = false)
+    }
+
+    override fun cutUtterance() {
+        if (!running) return
+        val now = clock.elapsedRealtimeMs()
+        val text = lastText
+        val speechId = activeSpeechId
+        val start = utteranceStart
+        cutting = true
+        ignoreThroughText = text.takeIf { it.isNotBlank() }
+        ignoreUntilMs = now + 1_200L
+        activeSpeechId = 0L
+        lastText = ""
+        firstPartialAt = 0L
+        if (speechId != 0L && text.isNotBlank()) {
+            _segment.value = SpeechSegment(
+                speechId = speechId,
+                recognizedText = text,
+                startTimestamp = start,
+                endTimestamp = now,
+                recognitionConfidence = 0f,
+                isFinal = true,
+                confidenceKnown = false,
+            )
+            markSpeechInactive(now)
+        }
+        cancelRecognizer()
+        if (singleShot) {
+            finishSingleShot("화자 전환")
+            return
+        }
+        scheduleRestart(delayMs = 80L, failure = false, minDelayMs = 80L)
     }
 
     override fun stop() {
         running = false
         listening = false
+        singleShot = false
+        utteranceOpen = false
         restartJob?.cancel()
         activeSpeechId = 0L
         markSpeechInactive(clock.elapsedRealtimeMs())
@@ -105,7 +161,8 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
 
     private fun createRecognizer() {
         destroyRecognizer()
-        usingOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        usingOnDevice = allowOnDevice &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
         recognizer = if (usingOnDevice) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -118,6 +175,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
 
     private fun startListening() {
         if (!running || listening) return
+        cutting = false
         if (recognizer == null) createRecognizer()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -146,11 +204,15 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         } catch (error: Exception) {
             listening = false
             Log.e(TAG, "음성 인식을 시작하지 못했습니다.", error)
+            if (singleShot) {
+                finishSingleShot("음성 인식을 시작하지 못했습니다.")
+                return
+            }
             scheduleRestart(delayMs = 800L, failure = true)
         }
     }
 
-    private fun scheduleRestart(delayMs: Long, failure: Boolean) {
+    private fun scheduleRestart(delayMs: Long, failure: Boolean, minDelayMs: Long = 350L) {
         if (!running) return
         if (failure) consecutiveFailures += 1 else consecutiveFailures = 0
         if (consecutiveFailures >= 6) {
@@ -163,7 +225,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         }
         restartJob?.cancel()
         restartJob = scope.launch {
-            delay(delayMs.coerceAtLeast(350L))
+            delay(delayMs.coerceAtLeast(minDelayMs))
             if (running) startListening()
         }
     }
@@ -236,7 +298,23 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         micConflict = micConflict,
         backend = "SpeechRecognizer",
         partialLatencyMs = partialLatencyMs,
+        utteranceOpen = utteranceOpen,
     )
+
+    private fun acceptText(text: String, isFinal: Boolean, confidence: Float, confidenceKnown: Boolean) {
+        if (text.isBlank()) {
+            if (isFinal) ignoreThroughText = null
+            return
+        }
+        val ignored = ignoreThroughText
+        val now = clock.elapsedRealtimeMs()
+        if (ignored != null && now <= ignoreUntilMs && (text == ignored || text.startsWith(ignored))) {
+            if (isFinal) ignoreThroughText = null
+            return
+        }
+        ignoreThroughText = null
+        publish(text, isFinal, confidence, confidenceKnown)
+    }
 
     private fun publish(text: String, isFinal: Boolean, confidence: Float, confidenceKnown: Boolean) {
         if (text.isBlank()) return
@@ -251,6 +329,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
             isFinal = isFinal,
             confidenceKnown = confidenceKnown,
         )
+        lastText = if (isFinal) "" else text
         if (isFinal) {
             activeSpeechId = 0L
             markSpeechInactive(now)
@@ -303,10 +382,22 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
 
         override fun onError(error: Int) {
             if (!running) return
+            if (cutting) {
+                cutting = false
+                listening = false
+                return
+            }
             listening = false
             markSpeechInactive(clock.elapsedRealtimeMs())
             val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
             val micConflict = error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+            if (usingOnDevice && !quiet && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                onDeviceFailures += 1
+                if (onDeviceFailures >= 2) {
+                    allowOnDevice = false
+                    destroyRecognizer()
+                }
+            }
             val message = errorMessage(error)
             Log.w(TAG, "SpeechRecognizer error=$error $message")
             if (!quiet) {
@@ -317,7 +408,14 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
                     micConflict = micConflict,
                 )
             }
-            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) return
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                if (singleShot) finishSingleShot(message)
+                return
+            }
+            if (singleShot) {
+                finishSingleShot(message)
+                return
+            }
             val delay = when (error) {
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
                 SpeechRecognizer.ERROR_NETWORK,
@@ -332,27 +430,28 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         override fun onResults(results: Bundle?) {
             listening = false
             consecutiveFailures = 0
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val text = textFrom(results)
             val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
             val confidence = scores?.firstOrNull()
-            publish(text, isFinal = true, confidence = confidence ?: 0f, confidenceKnown = confidence != null)
+            acceptText(text, isFinal = true, confidence = confidence ?: 0f, confidenceKnown = confidence != null)
+            if (singleShot) {
+                finishSingleShot("발화 종료")
+                return
+            }
             scheduleRestart(delayMs = 280L, failure = false)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             consecutiveFailures = 0
-            val text = partialResults
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                .orEmpty()
-            publish(text, isFinal = false, confidence = 0f, confidenceKnown = false)
+            val text = textFrom(partialResults)
+            acceptText(text, isFinal = false, confidence = 0f, confidenceKnown = false)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
     private fun errorMessage(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO -> "마이크를 열 수 없습니다. 방향 추정과 동시에 쓰지 못할 수 있습니다."
+        SpeechRecognizer.ERROR_AUDIO -> "마이크를 자막 인식에 열지 못했습니다. 다시 연결합니다."
         SpeechRecognizer.ERROR_NETWORK,
         SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
         -> "네트워크 연결이 불안정합니다. 온디바이스 인식을 지원하지 않으면 인식이 지연됩니다."
@@ -371,7 +470,24 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         else -> "음성 인식 오류가 발생했습니다."
     }
 
+    private fun finishSingleShot(message: String) {
+        singleShot = false
+        running = false
+        listening = false
+        utteranceOpen = false
+        restartJob?.cancel()
+        _status.value = status(phase = RecognitionPhase.IDLE, message = message)
+    }
+
+    private fun textFrom(bundle: Bundle?): String {
+        if (bundle == null) return ""
+        val stable = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        if (stable.isNotBlank()) return stable
+        return bundle.getString(UNSTABLE_TEXT).orEmpty()
+    }
+
     private companion object {
+        const val UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
         const val TAG = "ArHearingSpeech"
     }
 }
