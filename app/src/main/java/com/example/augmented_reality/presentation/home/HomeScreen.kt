@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -47,12 +49,14 @@ import com.example.augmented_reality.presentation.theme.Panel
 @Composable
 fun HomeScreen(
     onStart: () -> Unit,
+    onEnroll: (Int) -> Unit,
     onSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val probing by viewModel.probing.collectAsStateWithLifecycle()
+    val slots by viewModel.slots.collectAsStateWithLifecycle()
     var cameraGranted by remember { mutableStateOf(false) }
     var micGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -75,8 +79,10 @@ fun HomeScreen(
                     Manifest.permission.RECORD_AUDIO,
                 ) == PackageManager.PERMISSION_GRANTED
                 if (micGranted) viewModel.probe()
+                viewModel.refreshPeople()
             }
         }
+        viewModel.refreshPeople()
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -86,6 +92,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Ink)
             .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -128,7 +135,23 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.height(8.dp))
+        slots.forEach { slot ->
+            VoiceSlotCard(
+                index = slot.index,
+                savedName = slot.name,
+                enabled = cameraGranted && micGranted,
+                onSave = {
+                    if (cameraGranted && micGranted) {
+                        onEnroll(slot.index)
+                    } else {
+                        permissionLauncher.launch(
+                            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
+                        )
+                    }
+                },
+                onClear = { viewModel.clearSlot(slot.index) },
+            )
+        }
         Button(
             onClick = {
                 if (cameraGranted && micGranted) {
@@ -173,6 +196,47 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.permission_settings))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSlotCard(
+    index: Int,
+    savedName: String?,
+    enabled: Boolean,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Panel, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("목소리 $index", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = if (savedName == null) "비어 있음. 이 칸에 얼굴과 목소리를 저장합니다." else "저장됨 · $savedName",
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Button(
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Amber),
+        ) {
+            Text(
+                when {
+                    !enabled -> "권한 허용 후 저장"
+                    savedName == null -> "이 칸에 저장"
+                    else -> "이 칸 다시 저장"
+                },
+            )
+        }
+        if (savedName != null) {
+            OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
+                Text("이 칸 지우기")
             }
         }
     }

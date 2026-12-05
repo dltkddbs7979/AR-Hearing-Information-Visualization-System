@@ -2,6 +2,7 @@ package com.example.augmented_reality.presentation.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.augmented_reality.data.people.KnownPeopleStore
 import com.example.augmented_reality.domain.model.AudioInputProfile
 import com.example.augmented_reality.domain.model.DirectionCapability
 import com.example.augmented_reality.domain.repository.AudioDirectionRepository
@@ -14,11 +15,27 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val audio: AudioDirectionRepository,
+    private val peopleStore: KnownPeopleStore,
 ) : ViewModel() {
     private val _profile = MutableStateFlow<AudioInputProfile?>(null)
     private val _probing = MutableStateFlow(false)
+    private val _slots = MutableStateFlow(emptySlots())
     val profile: StateFlow<AudioInputProfile?> = _profile
     val probing: StateFlow<Boolean> = _probing
+    val slots: StateFlow<List<HomeVoiceSlot>> = _slots
+
+    fun refreshPeople() {
+        val saved = peopleStore.load().associateBy { it.id }
+        _slots.value = (1..VOICE_SLOT_COUNT).map { index ->
+            HomeVoiceSlot(index, saved[index.toLong()]?.name)
+        }
+    }
+
+    fun clearSlot(index: Int) {
+        val remaining = peopleStore.load().filter { it.id != index.toLong() }
+        if (remaining.isEmpty()) peopleStore.clear() else peopleStore.save(remaining)
+        refreshPeople()
+    }
 
     fun probe() {
         if (_probing.value) return
@@ -38,4 +55,13 @@ class HomeViewModel @Inject constructor(
         DirectionCapability.FAILED -> "마이크를 열지 못했습니다."
         DirectionCapability.UNKNOWN, null -> "아직 확인하지 않았습니다."
     }
+
+    private fun emptySlots() = (1..VOICE_SLOT_COUNT).map { HomeVoiceSlot(it, null) }
 }
+
+data class HomeVoiceSlot(
+    val index: Int,
+    val name: String?,
+)
+
+const val VOICE_SLOT_COUNT = 3

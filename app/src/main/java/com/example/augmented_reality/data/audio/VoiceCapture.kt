@@ -28,10 +28,14 @@ class VoiceCapture @Inject constructor(
     private var liveThread: Thread? = null
 
     @SuppressLint("MissingPermission")
-    fun capture(durationMs: Int, sampleRate: Int = SAMPLE_RATE): FloatArray {
+    fun capture(
+        durationMs: Int,
+        sampleRate: Int = SAMPLE_RATE,
+        source: Int = MediaRecorder.AudioSource.MIC,
+    ): FloatArray {
         synchronized(lock) {
             stopLiveLocked()
-            val record = open(sampleRate) ?: return FloatArray(0)
+            val record = open(sampleRate, source) ?: return FloatArray(0)
             val output = ArrayList<Float>(sampleRate * durationMs / 1000)
             try {
                 record.startRecording()
@@ -39,7 +43,8 @@ class VoiceCapture @Inject constructor(
                 val deadline = SystemClock.elapsedRealtime() + durationMs
                 while (SystemClock.elapsedRealtime() < deadline) {
                     val count = record.read(buffer, 0, buffer.size)
-                    if (count <= 0) break
+                    if (count < 0) break
+                    if (count == 0) continue
                     for (index in 0 until count) {
                         output += buffer[index] / 32768f
                     }
@@ -103,13 +108,14 @@ class VoiceCapture @Inject constructor(
                 var voicedMs = 0
                 while (SystemClock.elapsedRealtime() - started < maxMs && voicedMs < minVoicedMs) {
                     val count = record.read(buffer, 0, buffer.size)
-                    if (count <= 0) break
+                    if (count < 0) break
+                    if (count == 0) continue
                     var energy = 0.0
                     for (index in 0 until count) {
                         val sample = buffer[index] / 32768f
                         energy += sample * sample
                     }
-                    if (sqrt(energy / count) < 0.02) continue
+                    if (sqrt(energy / count) < 0.008) continue
                     for (index in 0 until count) voiced += buffer[index] / 32768f
                     voicedMs += count * 1_000 / sampleRate
                 }
@@ -134,7 +140,10 @@ class VoiceCapture @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
-    private fun open(sampleRate: Int): AudioRecord? {
+    private fun open(
+        sampleRate: Int,
+        source: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+    ): AudioRecord? {
         if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -148,7 +157,7 @@ class VoiceCapture @Inject constructor(
         if (min <= 0) return null
         val record = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                source,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,

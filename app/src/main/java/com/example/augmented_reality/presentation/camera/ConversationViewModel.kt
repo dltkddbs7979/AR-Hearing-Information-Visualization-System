@@ -5,6 +5,7 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.augmented_reality.core.audio.VoicePrint
 import com.example.augmented_reality.core.audio.VoicePrints
 import com.example.augmented_reality.core.coordinate.CoordinateMapper
 import com.example.augmented_reality.core.matching.KnownPerson
@@ -15,7 +16,9 @@ import com.example.augmented_reality.core.matching.SubtitlePresenter
 import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.core.matching.VoiceActivityWindow
 import com.example.augmented_reality.core.matching.enrolledMatch
+import com.example.augmented_reality.core.matching.signatureDistance
 import com.example.augmented_reality.core.util.MonotonicClock
+import com.example.augmented_reality.data.audio.NeuralSpeakers
 import com.example.augmented_reality.data.audio.VoiceCapture
 import com.example.augmented_reality.data.people.KnownPeopleStore
 import com.example.augmented_reality.data.camera.CameraXController
@@ -73,8 +76,25 @@ data class ConversationUiState(
     val enrolledNames: List<String> = emptyList(),
     val namesByTrack: Map<Long, String> = emptyMap(),
     val activeSpeakerName: String = "",
-    val enrollmentMessage: String = "친구 두 명을 한 명씩 등록하세요. 등록할 사람만 2초간 말하고, 다른 사람은 입을 다물어 주세요.",
+    val enrollmentMessage: String = "",
     val matchingNote: String = "",
+    val matchReadout: MatchReadout = MatchReadout(),
+)
+
+data class MatchReadout(
+    val savedName: String = "",
+    val voiceSimilarity: Float = -1f,
+    val faceDistance: Float = -1f,
+    val liveAspect: Float = 0f,
+    val storedAspect: Float = 0f,
+    val liveMouth: Float = 0f,
+    val storedMouth: Float = 0f,
+    val livePitchHz: Float = 0f,
+    val storedPitchHz: Float = 0f,
+    val accepted: Boolean = false,
+    val trackId: Long? = null,
+    val modelLine: String = "",
+    val voiceRejected: Boolean = false,
 )
 
 @HiltViewModel
@@ -89,6 +109,7 @@ class ConversationViewModel @Inject constructor(
     private val clock: MonotonicClock,
     private val voiceCapture: VoiceCapture,
     private val peopleStore: KnownPeopleStore,
+    private val neural: NeuralSpeakers,
 ) : ViewModel() {
     private val presenter = SubtitlePresenter()
     private val voiceWindow = VoiceActivityWindow()
@@ -110,6 +131,10 @@ class ConversationViewModel @Inject constructor(
     private var anchoredAt = 0L
     private var turnJob: kotlinx.coroutines.Job? = null
     private var voicedPersonId: Long? = null
+    private var voiceRejected = false
+    private var lastVoiceSimilarity = -1f
+    private var lastModelDetail = ""
+    private var lastVoicePitch = 0f
     private var viewWidth = 0f
     private var viewHeight = 0f
     private var latestFaces = emptyList<FaceTrack>()
@@ -235,13 +260,8 @@ class ConversationViewModel @Inject constructor(
         gate.reset()
         people.clear()
         people.addAll(peopleStore.load())
-        publishEnrollment(
-            if (people.size >= 2) {
-                "이전에 등록한 친구가 있습니다. 그대로 대화를 시작하거나 다시 등록하세요."
-            } else {
-                "친구 두 명을 한 명씩 등록하세요. 등록할 사람만 2초간 말하고, 다른 사람은 입을 다물어 주세요."
-            },
-        )
+        if (people.size == 1) camera.setFrontCamera(true)
+        if (people.isNotEmpty()) beginListening() else beginWithoutEnrollment()
     }
 
     fun enrollForegroundFace() {
@@ -315,7 +335,7 @@ class ConversationViewModel @Inject constructor(
     }
 
     fun beginListening() {
-        if (listeningStarted || people.size < 2 || _ui.value.enrolling) return
+        if (listeningStarted || people.isEmpty() || _ui.value.enrolling) return
         startRecognition(enrolled = true)
     }
 
@@ -410,7 +430,7 @@ class ConversationViewModel @Inject constructor(
         val now = segment.endTimestamp
         val faces = screenFaces(geometry)
         val since = segment.startTimestamp - speakerConfig.timingPadMs - speakerConfig.historyMs
-        val match = if (people.size >= 2 && latestSettings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
+        val match = if (people.isNotEmpty() && latestSettings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
             enrolledMatch(segment.speechId, latestDecision, handoffTrackId, now)
         } else {
             matchSpeaker.executeVisual(
@@ -442,26 +462,29 @@ class ConversationViewModel @Inject constructor(
                 voice = latestVoice,
                 namesByTrack = latestDecision.namesByTrack,
                 activeSpeakerName = people.firstOrNull { it.id == latestDecision.personId }?.name.orEmpty(),
+                matchReadout = readout(latestDecision),
             )
         }
     }
 
     private fun refreshKnownSpeaker() {
-        if (people.size < 2 || !listeningStarted || latestSettings.subtitleMode != SubtitleMode.SPEAKER_ANCHORED) return
+        if (people.isEmpty() || !listeningStarted) return
         val now = clock.elapsedRealtimeMs()
         val liveFaces = latestFaces.map(::liveFace)
         if (liveFaces.isEmpty()) return
         val pitch = voiceCapture.latestHz?.takeIf {
             voiceCapture.updatedAtMs > 0L && now - voiceCapture.updatedAtMs <= 700L
         }
-        val decision = gate.update(people.toList(), liveFaces, pitch, now, voicedPersonId)
+        val decision = gate.update(people.toList(), liveFaces, pitch, now, voicedPersonId, voiceRejected)
         latestDecision = decision
         _ui.update {
             it.copy(
                 namesByTrack = decision.namesByTrack,
                 activeSpeakerName = people.firstOrNull { person -> person.id == decision.personId }?.name.orEmpty(),
+                matchReadout = readout(decision),
             )
         }
+        if (latestSettings.subtitleMode != SubtitleMode.SPEAKER_ANCHORED) return
         val open = latestSegment?.takeIf { segment -> !segment.isFinal && segment.recognizedText.isNotBlank() }
         val anchoredFor = if (open?.speechId == anchoredSpeechId) now - anchoredAt else 0L
         val shouldSeal = open != null && decision.previousTrackId != null && now - lastCutAt >= 450L &&
@@ -505,6 +528,10 @@ class ConversationViewModel @Inject constructor(
                 },
             )
         }
+        if (enrolled && people.size == 1) {
+            turnJob = viewModelScope.launch { primeSoloThenListen() }
+            return
+        }
         if (enrolled && people.size >= 2) {
             turnJob = viewModelScope.launch { runVoiceTurns() }
             return
@@ -517,22 +544,106 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
+    private suspend fun primeSoloThenListen() {
+        _ui.update { it.copy(matchingNote = "저장된 목소리와 비교합니다. 1.8초 이상 이어서 말하세요.") }
+        val samples = withContext(Dispatchers.IO) {
+            voiceCapture.captureVoiced(minVoicedMs = 1_800, maxMs = 4_000)
+        }
+        if (!listeningStarted) return
+        if (!rememberNeural(samples)) {
+            val print = VoicePrints.extract(samples, 16_000)
+            val person = people.firstOrNull()
+            voiceRejected = false
+            lastModelDetail = ""
+            if (print != null && person != null) {
+                lastVoicePitch = print.pitchHz
+                lastVoiceSimilarity = VoicePrints.similarity(print, VoicePrint(person.pitchHz, person.mfcc))
+                voicedPersonId = VoicePrints.identify(print, people.toList())
+            }
+        }
+        refreshKnownSpeaker()
+        val name = people.firstOrNull { it.id == voicedPersonId }?.name
+        _ui.update {
+            it.copy(
+                matchingNote = when {
+                    name != null -> "$name 목소리와 맞습니다. 자막을 붙입니다."
+                    voiceRejected -> "등록되지 않은 목소리(OTHER)입니다. 자막을 얼굴에 붙이지 않습니다."
+                    lastVoiceSimilarity >= 0f -> "목소리 유사도 ${(lastVoiceSimilarity * 100).toInt()}%. 얼굴 거리로 이어서 확인합니다."
+                    else -> "목소리 샘플이 짧습니다. 얼굴 거리로 맞춥니다."
+                },
+                matchReadout = readout(latestDecision),
+            )
+        }
+        voiceCapture.stopLive()
+        speech.start(latestSettings.languageTag)
+    }
+
+    private suspend fun rememberNeural(samples: FloatArray): Boolean {
+        val enrolled = people.toList()
+        val verdict = withContext(Dispatchers.Default) { neural.identify(samples, enrolled) }
+        if (!verdict.ran) return false
+        lastVoiceSimilarity = verdict.similarity
+        lastModelDetail = verdict.detail
+        voiceRejected = verdict.rejected
+        voicedPersonId = verdict.personId
+        return true
+    }
+
+    private fun readout(decision: SpeakerDecision): MatchReadout {
+        val person = people.firstOrNull { it.id == decision.personId } ?: people.firstOrNull()
+        val live = latestFaces.firstOrNull { it.trackId == decision.trackId }
+            ?: latestFaces.firstOrNull { it.state == TrackState.ACTIVE }
+        val distance = if (decision.faceDistance >= 0f) {
+            decision.faceDistance
+        } else if (person != null && live != null) {
+            signatureDistance(person, liveFace(live))
+        } else {
+            -1f
+        }
+        return MatchReadout(
+            savedName = person?.name.orEmpty(),
+            voiceSimilarity = lastVoiceSimilarity,
+            faceDistance = distance,
+            liveAspect = if (decision.liveAspect > 0f) decision.liveAspect else live?.let { face ->
+                face.boundingBox.height / face.boundingBox.width.coerceAtLeast(1f)
+            } ?: 0f,
+            storedAspect = person?.aspect ?: 0f,
+            liveMouth = if (decision.liveMouth > 0f) decision.liveMouth else live?.let(::mouthRatio) ?: 0f,
+            storedMouth = person?.mouthRatio ?: 0f,
+            livePitchHz = if (lastVoicePitch > 0f) lastVoicePitch else decision.livePitchHz,
+            storedPitchHz = person?.pitchHz ?: 0f,
+            accepted = decision.trackId != null && !decision.overlap,
+            trackId = decision.trackId,
+            modelLine = lastModelDetail,
+            voiceRejected = voiceRejected,
+        )
+    }
+
     private suspend fun runVoiceTurns() {
         delay(350)
         while (listeningStarted) {
             _ui.update { it.copy(matchingNote = "다음 문장 전에 목소리를 확인하고 있습니다.") }
             val samples = withContext(Dispatchers.IO) { voiceCapture.captureVoiced() }
             if (!listeningStarted) return
-            val print = VoicePrints.extract(samples, 16_000)
-            val personId = print?.let { VoicePrints.identify(it, people.toList()) }
-            voicedPersonId = personId
-            val name = people.firstOrNull { it.id == personId }?.name
+            val neuralMatched = rememberNeural(samples)
+            if (!neuralMatched) {
+                val print = VoicePrints.extract(samples, 16_000)
+                voiceRejected = false
+                lastModelDetail = ""
+                if (print != null && people.isNotEmpty()) {
+                    val best = people.maxBy { VoicePrints.similarity(print, VoicePrint(it.pitchHz, it.mfcc)) }
+                    lastVoicePitch = print.pitchHz
+                    lastVoiceSimilarity = VoicePrints.similarity(print, VoicePrint(best.pitchHz, best.mfcc))
+                }
+                voicedPersonId = print?.let { VoicePrints.identify(it, people.toList()) }
+            }
+            val name = people.firstOrNull { it.id == voicedPersonId }?.name
             _ui.update {
                 it.copy(
-                    matchingNote = if (name != null) {
-                        "$name 목소리로 들었습니다. 자막을 붙입니다."
-                    } else {
-                        "저장된 목소리와 확실히 같지 않아 입 움직임으로 봅니다."
+                    matchingNote = when {
+                        name != null -> "$name 목소리로 들었습니다. 자막을 붙입니다."
+                        voiceRejected -> "등록되지 않은 목소리(OTHER)입니다. 이 문장은 얼굴에 붙이지 않습니다."
+                        else -> "저장된 목소리와 확실히 같지 않아 입 움직임으로 봅니다."
                     },
                 )
             }
@@ -557,6 +668,7 @@ class ConversationViewModel @Inject constructor(
             if (speech.status.value.utteranceOpen) speech.cutUtterance()
             speech.stop()
             voicedPersonId = null
+            voiceRejected = false
             delay(250)
         }
     }

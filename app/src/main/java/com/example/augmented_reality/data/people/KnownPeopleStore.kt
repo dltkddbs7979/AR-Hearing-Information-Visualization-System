@@ -40,7 +40,8 @@ class KnownPeopleStore @Inject constructor(
         voices.writeText(
             people.joinToString("\n") { person ->
                 val coefficients = person.mfcc.joinToString(",") { "%.5f".format(it) }
-                listOf(person.id, person.pitchHz, coefficients).joinToString("\t")
+                val embeddings = encodeEmbeddings(person.embeddings)
+                listOf(person.id, person.pitchHz, coefficients, embeddings).joinToString("\t")
             },
         )
     }
@@ -66,6 +67,7 @@ class KnownPeopleStore @Inject constructor(
             mouthRatio = mouth,
             pitchHz = voice?.pitchHz ?: 0f,
             mfcc = voice?.mfcc ?: emptyList(),
+            embeddings = voice?.embeddings ?: emptyMap(),
         )
     }
 
@@ -75,7 +77,25 @@ class KnownPeopleStore @Inject constructor(
         val id = parts[0].toLongOrNull() ?: return null
         val pitch = parts[1].toFloatOrNull() ?: return null
         val mfcc = parts[2].split(",").mapNotNull { it.toFloatOrNull() }
-        return id to VoiceRecord(pitch, mfcc)
+        val embeddings = if (parts.size >= 4) decodeEmbeddings(parts[3]) else emptyMap()
+        return id to VoiceRecord(pitch, mfcc, embeddings)
+    }
+
+    private fun encodeEmbeddings(embeddings: Map<String, List<Float>>): String {
+        return embeddings.entries.joinToString("|") { (name, values) ->
+            name + ":" + values.joinToString(",") { "%.5f".format(it) }
+        }
+    }
+
+    private fun decodeEmbeddings(text: String): Map<String, List<Float>> {
+        if (text.isBlank()) return emptyMap()
+        val decoded = LinkedHashMap<String, List<Float>>()
+        text.split("|").forEach { entry ->
+            val name = entry.substringBefore(":", "")
+            val values = entry.substringAfter(":", "").split(",").mapNotNull { it.toFloatOrNull() }
+            if (name.isNotBlank() && values.isNotEmpty()) decoded[name] = values
+        }
+        return decoded
     }
 
     private fun parseLegacy(line: String): KnownPerson? {
@@ -98,5 +118,6 @@ class KnownPeopleStore @Inject constructor(
     private data class VoiceRecord(
         val pitchHz: Float,
         val mfcc: List<Float>,
+        val embeddings: Map<String, List<Float>> = emptyMap(),
     )
 }

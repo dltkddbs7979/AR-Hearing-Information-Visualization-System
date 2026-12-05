@@ -132,6 +132,56 @@ class KnownSpeakerTest {
     }
 
     @Test
+    fun oneSavedFaceMatchesWhenTheShapeIsClose() {
+        val solo = KnownSpeakerGate()
+        val person = listOf(
+            KnownPerson(1L, "나", trackId = -1L, aspect = 1.35f, mouthRatio = 0.30f, pitchHz = 140f),
+        )
+        val decision = solo.update(
+            person,
+            listOf(LiveFace(5L, aspect = 1.34f, mouthRatio = 0.31f, mouthMotion = 0.02f, sustained = false)),
+            pitchHz = null,
+            now = 0L,
+        )
+        assertEquals(5L, decision.trackId)
+        assertEquals(1L, decision.personId)
+        assertTrue(decision.faceDistance < 1.8f)
+    }
+
+    @Test
+    fun oneSavedFaceStaysUnmatchedWhenTheShapeIsFar() {
+        val solo = KnownSpeakerGate()
+        val person = listOf(
+            KnownPerson(1L, "나", trackId = -1L, aspect = 1.35f, mouthRatio = 0.30f, pitchHz = 140f),
+        )
+        val decision = solo.update(
+            person,
+            listOf(LiveFace(5L, aspect = 0.8f, mouthRatio = 0.55f, mouthMotion = 0.2f, sustained = true)),
+            pitchHz = null,
+            now = 0L,
+        )
+        assertNull(decision.trackId)
+        assertTrue(decision.faceDistance > 1.8f)
+    }
+
+    @Test
+    fun unregisteredVoiceIsNotAttachedToTheSavedFace() {
+        val solo = KnownSpeakerGate()
+        val person = listOf(
+            KnownPerson(1L, "나", trackId = -1L, aspect = 1.35f, mouthRatio = 0.30f, pitchHz = 140f),
+        )
+        val decision = solo.update(
+            person,
+            listOf(LiveFace(5L, aspect = 1.34f, mouthRatio = 0.31f, mouthMotion = 0.2f, sustained = true)),
+            pitchHz = 140f,
+            now = 0L,
+            voiceRejected = true,
+        )
+        assertNull(decision.trackId)
+        assertNull(decision.personId)
+    }
+
+    @Test
     fun lostTrackIdsFallBackToFaceShape() {
         val unlabeled = listOf(
             KnownPerson(1L, "친구 1", trackId = -1L, aspect = 1.35f, mouthRatio = 0.30f, pitchHz = 120f),

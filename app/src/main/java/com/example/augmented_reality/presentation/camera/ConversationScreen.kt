@@ -144,37 +144,7 @@ fun ConversationScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!ui.listening) {
-                Text(ui.enrollmentMessage, color = Color.White, fontSize = 14.sp)
-                if (ui.enrolledNames.isNotEmpty()) {
-                    Text(ui.enrolledNames.joinToString(" · "), color = Amber, fontSize = 13.sp)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = viewModel::enrollForegroundFace,
-                        enabled = !ui.enrolling && ui.enrolledCount < 2,
-                    ) {
-                        Text(if (ui.enrolling) "등록 중" else "친구 ${ui.enrolledCount + 1} 등록")
-                    }
-                    Button(
-                        onClick = viewModel::beginListening,
-                        enabled = ui.enrolledCount >= 2 && !ui.enrolling,
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber),
-                    ) {
-                        Text("대화 시작")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = viewModel::beginWithoutEnrollment, enabled = !ui.enrolling) {
-                        Text("등록 없이 시작")
-                    }
-                    if (ui.enrolledCount > 0) {
-                        Button(onClick = viewModel::clearEnrollment, enabled = !ui.enrolling) {
-                            Text("등록 지우기")
-                        }
-                    }
-                }
-            }
+            MatchReadoutCard(ui.matchReadout, enrolled = ui.enrolledCount > 0)
             if (ui.matchingNote.isNotBlank()) {
                 Text(ui.matchingNote, color = Amber, fontSize = 13.sp)
             }
@@ -286,6 +256,46 @@ fun ConversationScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MatchReadoutCard(readout: MatchReadout, enrolled: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xCC071018), RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text("매칭 값", color = Amber, fontSize = 12.sp)
+        if (!enrolled) {
+            Text("등록된 목소리·얼굴이 없습니다. 첫 화면에서 등록하세요.", color = Color.White, fontSize = 12.sp)
+            return
+        }
+        val voice = if (readout.voiceSimilarity < 0f) "대기" else "${(readout.voiceSimilarity * 100).toInt()}%"
+        val distance = if (readout.faceDistance < 0f) "대기" else "%.2f".format(readout.faceDistance)
+        val verdict = when {
+            readout.voiceRejected -> "OTHER"
+            readout.accepted -> "일치"
+            else -> "불일치"
+        }
+        Text("저장 ${readout.savedName.ifBlank { "-" }} · 판정 $verdict · 트랙 ${readout.trackId ?: "-"}", color = Color.White, fontSize = 12.sp)
+        if (readout.modelLine.isNotBlank()) {
+            Text(readout.modelLine, color = Color(0xFFFFD27A), fontSize = 12.sp)
+        }
+        Text("목소리 유사도 $voice · 피치 ${readout.livePitchHz.toInt()} / 저장 ${readout.storedPitchHz.toInt()} Hz", color = Color(0xFFD5E2EA), fontSize = 12.sp)
+        Text("얼굴 거리 $distance (1.80 이하면 일치)", color = Color(0xFFD5E2EA), fontSize = 12.sp)
+        Text(
+            "비율 %.2f / 저장 %.2f · 입 %.2f / 저장 %.2f".format(
+                readout.liveAspect,
+                readout.storedAspect,
+                readout.liveMouth,
+                readout.storedMouth,
+            ),
+            color = Color(0xFFD5E2EA),
+            fontSize = 12.sp,
+        )
     }
 }
 

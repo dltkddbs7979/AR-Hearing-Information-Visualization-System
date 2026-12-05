@@ -41,7 +41,13 @@ android {
     buildFeatures {
         compose = true
     }
+    androidResources {
+        noCompress += "onnx"
+    }
     packaging {
+        jniLibs {
+            pickFirsts += "**/libc++_shared.so"
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
@@ -75,6 +81,7 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.face.detection)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(files("libs/sherpa-onnx-1.12.15.aar"))
     implementation(libs.datastore.preferences)
     implementation(libs.concurrent.futures.ktx)
 

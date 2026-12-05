@@ -10,9 +10,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 짧은 발화의 MFCC 평균이다.
- * MFCC는 Davis & Mermelstein(1980)의 음성 특징이고,
- * 저장된 목소리와의 비교는 화자 검증에서 쓰는 코사인 유사도다.
+ * 말소리 구간만 모아 만든 MFCC 평균이다.
+ * 등록은 공개 화자 등록처럼 수 초의 유성음 프레임을 평균한다.
+ * 에너지 계수(c0)는 빼고 1–12차만 코사인 유사도로 비교한다.
+ * 피치는 점수의 일부만 차지해서, 높이 추정만 흔들려도 같은 사람을 거절하지 않는다.
  */
 data class VoicePrint(
     val pitchHz: Float,
@@ -25,19 +26,19 @@ object VoicePrints {
     private const val FRAME = 512
     private const val HOP = 256
 
-    fun extract(samples: FloatArray, sampleRate: Int): VoicePrint? {
+    fun extract(samples: FloatArray, sampleRate: Int, minFrames: Int = 40): VoicePrint? {
         if (sampleRate < 8_000 || samples.size < FRAME) return null
-        val pitch = PitchEstimator.medianHz(samples, sampleRate) ?: return null
+        val pitch = PitchEstimator.medianHz(samples, sampleRate) ?: 0f
         val frames = ArrayList<FloatArray>()
         var start = 0
         while (start + FRAME <= samples.size) {
             val frame = samples.copyOfRange(start, start + FRAME)
-            if (rms(frame) >= 0.02f) {
+            if (rms(frame) >= 0.008f) {
                 frames += mfcc(frame, sampleRate)
             }
             start += HOP
         }
-        if (frames.size < 4) return null
+        if (frames.size < minFrames) return null
         val mean = FloatArray(COEFFICIENTS)
         for (frame in frames) {
             for (index in mean.indices) mean[index] += frame[index]
@@ -47,15 +48,14 @@ object VoicePrints {
     }
 
     fun similarity(left: VoicePrint, right: VoicePrint): Float {
-        val pitch = if (left.pitchHz > 70f && right.pitchHz > 70f) {
-            val scale = max(left.pitchHz, right.pitchHz)
-            1f - (kotlin.math.abs(left.pitchHz - right.pitchHz) / scale).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        if (left.mfcc.size < COEFFICIENTS || right.mfcc.size < COEFFICIENTS) return pitch
-        val cosine = cosine(left.mfcc.subList(1, COEFFICIENTS), right.mfcc.subList(1, COEFFICIENTS))
-        return (0.8f * cosine.coerceIn(0f, 1f) + 0.2f * pitch).coerceIn(0f, 1f)
+        val usable = minOf(left.mfcc.size, right.mfcc.size)
+        if (usable < 8) return pitchCloseness(left.pitchHz, right.pitchHz)
+        val cosine = cosine(
+            left.mfcc.subList(1, usable),
+            right.mfcc.subList(1, usable),
+        ).coerceIn(0f, 1f)
+        val pitch = pitchCloseness(left.pitchHz, right.pitchHz)
+        return (0.92f * cosine + 0.08f * pitch).coerceIn(0f, 1f)
     }
 
     fun identify(sample: VoicePrint, people: List<KnownPerson>): Long? {
@@ -64,9 +64,16 @@ object VoicePrints {
         }.sortedByDescending { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.getOrNull(1)?.second ?: 0f
-        if (best.second < 0.62f) return null
+        val threshold = if (ranked.size == 1) 0.55f else 0.62f
+        if (best.second < threshold) return null
         if (ranked.size > 1 && best.second - second < 0.08f) return null
         return best.first
+    }
+
+    private fun pitchCloseness(leftHz: Float, rightHz: Float): Float {
+        if (leftHz <= 70f || rightHz <= 70f) return 0f
+        val scale = max(leftHz, rightHz)
+        return (1f - (kotlin.math.abs(leftHz - rightHz) / scale)).coerceIn(0f, 1f)
     }
 
     private fun mfcc(frame: FloatArray, sampleRate: Int): FloatArray {

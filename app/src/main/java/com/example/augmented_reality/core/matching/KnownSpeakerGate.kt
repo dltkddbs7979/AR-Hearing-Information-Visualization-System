@@ -12,6 +12,7 @@ data class KnownPerson(
     val mouthRatio: Float,
     val pitchHz: Float,
     val mfcc: List<Float> = emptyList(),
+    val embeddings: Map<String, List<Float>> = emptyMap(),
 )
 
 data class LiveFace(
@@ -30,6 +31,10 @@ data class SpeakerDecision(
     val previousTrackId: Long? = null,
     val score: Float = 0f,
     val namesByTrack: Map<Long, String> = emptyMap(),
+    val faceDistance: Float = -1f,
+    val liveAspect: Float = 0f,
+    val liveMouth: Float = 0f,
+    val livePitchHz: Float = 0f,
 )
 
 class KnownSpeakerGate(
@@ -53,8 +58,11 @@ class KnownSpeakerGate(
         pitchHz: Float?,
         now: Long,
         voicePersonId: Long? = null,
+        voiceRejected: Boolean = false,
     ): SpeakerDecision {
-        if (people.size < 2 || faces.isEmpty()) return SpeakerDecision()
+        if (faces.isEmpty() || people.isEmpty()) return SpeakerDecision()
+        if (voiceRejected) return SpeakerDecision()
+        if (people.size == 1) return matchSolo(people.first(), faces, pitchHz, voicePersonId)
         val assignment = assign(people, faces)
         val names = assignment.mapNotNull { (personId, face) ->
             val name = people.firstOrNull { it.id == personId }?.name ?: return@mapNotNull null
@@ -128,6 +136,44 @@ class KnownSpeakerGate(
         )
     }
 
+    private fun matchSolo(
+        person: KnownPerson,
+        faces: List<LiveFace>,
+        pitchHz: Float?,
+        voicePersonId: Long?,
+    ): SpeakerDecision {
+        val closest = faces.minBy { signatureDistance(person, it) }
+        val distance = signatureDistance(person, closest)
+        val pitch = voiceScore(person.pitchHz, pitchHz)
+        val faceOk = distance <= SOLO_FACE_DISTANCE
+        val voiceOk = voicePersonId == person.id || (pitch != null && pitch >= 0.62f)
+        val faceScore = (1f - distance / 2.4f).coerceIn(0f, 1f)
+        val score = when {
+            voiceOk && faceOk -> (0.55f * (pitch ?: 0.8f) + 0.45f * faceScore).coerceAtLeast(0.72f)
+            voiceOk -> (pitch ?: 0.7f).coerceAtLeast(0.62f)
+            faceOk -> faceScore.coerceAtLeast(0.62f)
+            else -> faceScore
+        }
+        val accepted = faceOk || voiceOk
+        if (accepted) {
+            lockedPerson = person.id
+            lockedTrack = closest.trackId
+        } else {
+            lockedPerson = null
+            lockedTrack = null
+        }
+        return SpeakerDecision(
+            personId = if (accepted) person.id else null,
+            trackId = if (accepted) closest.trackId else null,
+            score = score,
+            namesByTrack = if (accepted) mapOf(closest.trackId to person.name) else emptyMap(),
+            faceDistance = distance,
+            liveAspect = closest.aspect,
+            liveMouth = closest.mouthRatio,
+            livePitchHz = pitchHz ?: 0f,
+        )
+    }
+
     private fun current(score: Float, names: Map<Long, String>) = SpeakerDecision(
         personId = lockedPerson,
         trackId = lockedTrack,
@@ -161,6 +207,10 @@ class KnownSpeakerGate(
         val mouth: Float,
         val voice: Float?,
     )
+
+    private companion object {
+        const val SOLO_FACE_DISTANCE = 1.8f
+    }
 }
 
 fun enrolledMatch(
