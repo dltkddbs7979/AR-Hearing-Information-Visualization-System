@@ -33,6 +33,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setDebug(enabled: Boolean) = update { it.copy(debugMode = enabled) }
 
+    fun setStudyLog(enabled: Boolean) = update { it.copy(studyLogEnabled = enabled) }
+
+    fun setCaptionHoldSeconds(seconds: Float) = update { it.copy(captionHoldMs = (seconds * 1_000f).toLong()) }
+
     private fun update(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch { settingsRepository.update(transform) }
     }

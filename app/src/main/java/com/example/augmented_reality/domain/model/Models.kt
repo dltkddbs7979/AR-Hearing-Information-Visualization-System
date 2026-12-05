@@ -73,6 +73,12 @@ data class FaceTrack(
     val jawOpen: Float = -1f,
 )
 
+data class SyllableStamp(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
 data class SpeechSegment(
     val speechId: Long,
     val recognizedText: String,
@@ -81,6 +87,10 @@ data class SpeechSegment(
     val recognitionConfidence: Float,
     val isFinal: Boolean,
     val confidenceKnown: Boolean = false,
+    val sessionId: String = "",
+    val audioSpeakerId: String? = null,
+    val speechTimed: Boolean = false,
+    val syllables: List<SyllableStamp> = emptyList(),
 )
 
 enum class EstimationMethod {
@@ -144,6 +154,7 @@ data class SubtitleAnchor(
     val isFinal: Boolean,
     val isGlobal: Boolean,
     val status: MatchingStatus,
+    val borderArgb: Int = 0,
 )
 
 enum class SubtitleMode {
@@ -158,6 +169,8 @@ data class AppSettings(
     val languageTag: String = "ko-KR",
     val directionEstimationEnabled: Boolean = false,
     val debugMode: Boolean = false,
+    val studyLogEnabled: Boolean = false,
+    val captionHoldMs: Long = 5_000L,
 )
 
 data class ActiveSpeakerConfig(
@@ -182,7 +195,8 @@ data class ActiveSpeakerConfig(
     val switchMargin: Float = 0.18f,
     val switchHoldMs: Long = 500L,
     val historyMs: Long = 2_500L,
-    val analysisIntervalMs: Long = 70L,
+    val analysisIntervalMs: Long = 40L,
+    val lipArchiveMs: Long = 10_000L,
 )
 
 data class MatchingWeights(

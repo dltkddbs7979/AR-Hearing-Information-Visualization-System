@@ -5,7 +5,7 @@ import com.example.augmented_reality.core.audio.MicGeometryConfig
 import com.example.augmented_reality.core.util.MonotonicClock
 import com.example.augmented_reality.data.audio.AudioDirectionRepositoryImpl
 import com.example.augmented_reality.data.camera.FaceRepositoryImpl
-import com.example.augmented_reality.data.recognition.SpeechRecognitionRepositoryImpl
+import com.example.augmented_reality.data.recognition.SelectingSpeechRepository
 import com.example.augmented_reality.data.repository.SettingsRepositoryImpl
 import com.example.augmented_reality.data.util.SystemMonotonicClock
 import com.example.augmented_reality.domain.model.ActiveSpeakerConfig
@@ -54,7 +54,7 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindSpeech(impl: SpeechRecognitionRepositoryImpl): SpeechRecognitionRepository
+    abstract fun bindSpeech(impl: SelectingSpeechRepository): SpeechRecognitionRepository
 
     @Binds
     @Singleton

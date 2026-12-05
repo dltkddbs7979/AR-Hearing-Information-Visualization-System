@@ -74,6 +74,8 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
     private var cutting = false
     private var singleShot = false
     private var utteranceOpen = false
+    private var sessionSerial = 0
+    private var sessionId = "android-0"
     private var lastCallbackAt = 0L
     private var segmentMisses = 0
     private var heartbeatJob: Job? = null
@@ -95,6 +97,8 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
         }
         running = true
         consecutiveFailures = 0
+        sessionSerial += 1
+        sessionId = "android-$sessionSerial"
         createRecognizer()
         startListening()
     }
@@ -152,6 +156,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
                 recognitionConfidence = 0f,
                 isFinal = true,
                 confidenceKnown = false,
+                sessionId = sessionId,
             )
             markSpeechInactive(now)
         }
@@ -419,6 +424,7 @@ class SpeechRecognitionRepositoryImpl @Inject constructor(
             recognitionConfidence = confidence,
             isFinal = isFinal,
             confidenceKnown = confidenceKnown,
+            sessionId = sessionId,
         )
         if (isFinal) {
             finalText = text

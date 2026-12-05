@@ -1,9 +1,12 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.protobuf)
 }
 
 android {
@@ -20,6 +23,15 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val localProperties = Properties()
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) {
+            localFile.inputStream().use { localProperties.load(it) }
+        }
+        val clovaSecret = (localProperties.getProperty("CLOVA_SPEECH_SECRET") ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "CLOVA_SPEECH_SECRET", "\"$clovaSecret\"")
     }
 
     buildTypes {
@@ -40,6 +52,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources {
         noCompress += listOf("onnx", "task")
@@ -51,6 +64,32 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/INDEX.LIST"
+        }
+    }
+}
+
+protobuf {
+    protoc {
+        artifact = "com.google.protobuf:protoc:${libs.versions.protobuf.get()}"
+    }
+    plugins {
+        create("grpc") {
+            artifact = "io.grpc:protoc-gen-grpc-java:${libs.versions.grpc.get()}"
+        }
+    }
+    generateProtoTasks {
+        all().forEach { task ->
+            task.builtins {
+                create("java") {
+                    option("lite")
+                }
+            }
+            task.plugins {
+                create("grpc") {
+                    option("lite")
+                }
+            }
         }
     }
 }
@@ -86,6 +125,11 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.concurrent.futures.ktx)
 
+    implementation(libs.grpc.okhttp)
+    implementation(libs.grpc.protobuf.lite)
+    implementation(libs.grpc.stub)
+    compileOnly(libs.javax.annotation)
+
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
@@ -93,4 +137,23 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+}
+
+val macOsDuplicateCopy = Regex(""".* \d+(\..*)?$""")
+
+tasks.configureEach {
+    if (!name.contains("Dex", ignoreCase = true) &&
+        !name.contains("desugar", ignoreCase = true) &&
+        !name.contains("Duplicate", ignoreCase = true)
+    ) {
+        return@configureEach
+    }
+    doFirst {
+        val root = layout.buildDirectory.asFile.get()
+        if (!root.exists()) return@doFirst
+        root.walkTopDown()
+            .filter { it.name.matches(macOsDuplicateCopy) }
+            .sortedByDescending { it.path.length }
+            .forEach { duplicate -> duplicate.deleteRecursively() }
+    }
 }

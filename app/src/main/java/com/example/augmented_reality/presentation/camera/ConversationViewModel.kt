@@ -15,6 +15,7 @@ import com.example.augmented_reality.core.matching.SpeakerDecision
 import com.example.augmented_reality.core.matching.SubtitlePresenter
 import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.core.matching.VoiceActivityWindow
+import com.example.augmented_reality.core.matching.CaptionDirector
 import com.example.augmented_reality.core.matching.continuedUtterance
 import com.example.augmented_reality.core.matching.enrolledMatch
 import com.example.augmented_reality.core.matching.immediateTalker
@@ -23,6 +24,7 @@ import com.example.augmented_reality.core.util.MonotonicClock
 import com.example.augmented_reality.data.audio.NeuralSpeakers
 import com.example.augmented_reality.data.audio.VoiceCapture
 import com.example.augmented_reality.data.people.KnownPeopleStore
+import com.example.augmented_reality.data.study.StudyLog
 import com.example.augmented_reality.data.camera.CameraXController
 import com.example.augmented_reality.domain.model.ActiveSpeakerConfig
 import com.example.augmented_reality.domain.model.AppSettings
@@ -81,6 +83,8 @@ data class ConversationUiState(
     val enrollmentMessage: String = "",
     val matchingNote: String = "",
     val matchReadout: MatchReadout = MatchReadout(),
+    val captionDebug: String = "",
+    val pairingPrompt: String = "",
 )
 
 data class MatchReadout(
@@ -112,8 +116,11 @@ class ConversationViewModel @Inject constructor(
     private val voiceCapture: VoiceCapture,
     private val peopleStore: KnownPeopleStore,
     private val neural: NeuralSpeakers,
+    private val studyLog: StudyLog,
 ) : ViewModel() {
     private val presenter = SubtitlePresenter()
+    private val captionDirector = CaptionDirector()
+    private val pairingTiming = com.example.augmented_reality.core.matching.CaptionTiming()
     private val voiceWindow = VoiceActivityWindow()
     private val gate = KnownSpeakerGate()
     private val people = ArrayList<KnownPerson>()
@@ -160,6 +167,7 @@ class ConversationViewModel @Inject constructor(
                 val directionChanged = sessionStarted &&
                     settings.directionEstimationEnabled != latestSettings.directionEstimationEnabled
                 val modeChanged = settings.subtitleMode != latestSettings.subtitleMode
+                presenter.finalTtlMs = settings.captionHoldMs.coerceIn(2_000L, 12_000L)
                 latestSettings = settings
                 if (languageChanged) speech.updateLanguage(settings.languageTag)
                 if (directionChanged) audio.setEnabled(settings.directionEstimationEnabled)
@@ -260,6 +268,7 @@ class ConversationViewModel @Inject constructor(
         handedMicToSpeech = !latestSettings.directionEstimationEnabled
         facesRepository.reset()
         presenter.clear()
+        captionDirector.reset()
         voiceWindow.clear()
         voiceActive = false
         matchSpeaker.resetVisual()
@@ -343,6 +352,19 @@ class ConversationViewModel @Inject constructor(
         startRecognition(enrolled = true)
     }
 
+    fun beginPairing() {
+        enrollJob?.cancel()
+        enrollJob = viewModelScope.launch {
+            _ui.update { it.copy(pairingPrompt = "첫 번째 대화 상대가 말해 주세요.") }
+            delay(pairingTiming.enrollmentSpeakMs)
+            _ui.update { it.copy(pairingPrompt = "두 번째 대화 상대가 말해 주세요.") }
+            delay(pairingTiming.enrollmentSpeakMs)
+            _ui.update { it.copy(pairingPrompt = "같은 인식 연결로 대화를 이어 갑니다.") }
+            delay(2_000)
+            _ui.update { it.copy(pairingPrompt = "") }
+        }
+    }
+
     fun beginWithoutEnrollment() {
         if (listeningStarted || _ui.value.enrolling) return
         people.clear()
@@ -421,7 +443,7 @@ class ConversationViewModel @Inject constructor(
 
     private fun alignSpeech(segment: SpeechSegment, force: Boolean) {
         val geometry = geometry()
-        val key = "${segment.speechId}:${segment.isFinal}:${segment.recognizedText}:${geometry.isValid}"
+        val key = "${segment.speechId}:${segment.isFinal}:${segment.recognizedText}:${segment.audioSpeakerId}:${geometry.isValid}"
         if (!force && key == lastAlignedKey) {
             reposition()
             return
@@ -433,87 +455,28 @@ class ConversationViewModel @Inject constructor(
         lastAlignedKey = key
         val now = segment.endTimestamp
         val faces = screenFaces(geometry)
-        val since = segment.startTimestamp - speakerConfig.timingPadMs - speakerConfig.historyMs
-        val hadFrozen = frozenSpeechId == segment.speechId && frozenPrefix.isNotBlank()
-        val forcedTrack = if (!hadFrozen && segment.isFinal && segment.speechId == sealedSpeechId) sealedTrackId else null
-        if (!hadFrozen && segment.isFinal && segment.speechId == sealedSpeechId) {
-            sealedSpeechId = 0L
-            sealedTrackId = null
-        }
-        val shown = peelFrozen(segment)
-        val visual = matchSpeaker.executeVisual(
-            VisualMatchRequest(
-                speech = segment,
-                faces = faces,
-                mouthSamples = facesRepository.recentMouth(since),
-                voice = voiceWindow.snapshot(now),
-                coordinateValid = geometry.isValid,
-                subtitleMode = latestSettings.subtitleMode,
-                now = now,
-            ),
-        )
-        val live = if (people.isNotEmpty() && latestSettings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
-            enrolledMatch(segment.speechId, latestDecision, handoffTrackId, now)
-        } else {
-            null
-        }
-        val talkingNow = if (!segment.isFinal && visual.matchingStatus != MatchingStatus.MATCHED) {
-            immediateTalker(faces)
-        } else {
-            null
-        }
-        val match = when {
-            forcedTrack != null -> SpeakerMatch(
-                speechId = segment.speechId,
-                trackId = forcedTrack,
-                matchingConfidence = visual.matchingConfidence,
-                matchingTimestamp = now,
-                matchingStatus = MatchingStatus.MATCHED,
+        val placed = captionDirector.accept(segment, facesRepository.recentMouth(segment.startTimestamp - 10_000L))
+        var match: SpeakerMatch? = null
+        for (caption in placed) {
+            val shown = segment.copy(
+                speechId = caption.utteranceId,
+                recognizedText = caption.text,
+                isFinal = caption.isFinal,
             )
-            visual.matchingStatus == MatchingStatus.MATCHED -> visual
-            talkingNow != null -> SpeakerMatch(
-                speechId = segment.speechId,
-                trackId = talkingNow,
-                matchingConfidence = 0.7f,
+            val placedMatch = SpeakerMatch(
+                speechId = caption.utteranceId,
+                trackId = caption.trackId,
+                matchingConfidence = caption.confidence,
                 matchingTimestamp = now,
-                matchingStatus = MatchingStatus.MATCHED,
+                matchingStatus = caption.status,
             )
-            visual.matchingStatus == MatchingStatus.AMBIGUOUS -> visual
-            live != null && !segment.isFinal -> live
-            else -> visual
-        }
-        if (
-            !segment.isFinal &&
-            people.isEmpty() &&
-            visual.previousTrackId != null &&
-            segment.speechId == anchoredSpeechId &&
-            now - anchoredAt >= 500L &&
-            now - lastCutAt >= 450L
-        ) {
-            val kept = match.copy(trackId = visual.previousTrackId, matchingStatus = MatchingStatus.MATCHED)
+            match = placedMatch
             if (shown.recognizedText.isNotBlank()) {
-                presenter.onSpeech(shown, kept, faces, geometry, now)
+                presenter.onSpeech(shown, placedMatch, faces, geometry, now)
             }
-            presenter.onFaces(faces, now)
-            _ui.update {
-                it.copy(
-                    faces = faces,
-                    anchors = presenter.snapshot(now),
-                    match = kept,
-                    settings = latestSettings,
-                    frameStats = latestStats,
-                    voice = latestVoice,
-                )
+            if (latestSettings.studyLogEnabled) {
+                studyLog.append(shown, placedMatch, caption.audioSpeakerId)
             }
-            sealOnTrack(visual.previousTrackId)
-            return
-        }
-        if (match.trackId != null && anchoredSpeechId != segment.speechId) {
-            anchoredSpeechId = segment.speechId
-            anchoredAt = now
-        }
-        if (shown.recognizedText.isNotBlank()) {
-            presenter.onSpeech(shown, match, faces, geometry, now)
         }
         presenter.onFaces(faces, now)
         _ui.update {
@@ -526,8 +489,9 @@ class ConversationViewModel @Inject constructor(
                 frameStats = latestStats,
                 voice = latestVoice,
                 namesByTrack = latestDecision.namesByTrack,
-                activeSpeakerName = people.firstOrNull { it.id == latestDecision.personId }?.name.orEmpty(),
+                activeSpeakerName = people.firstOrNull { person -> person.id == latestDecision.personId }?.name.orEmpty(),
                 matchReadout = readout(latestDecision),
+                captionDebug = captionDirector.debugLine(),
             )
         }
     }
@@ -598,11 +562,7 @@ class ConversationViewModel @Inject constructor(
         listeningStarted = true
         probeRetries = 0
         voiceCapture.stopLive()
-        if (latestSettings.directionEstimationEnabled) {
-            audio.start(true)
-        } else {
-            audio.stop()
-        }
+        audio.stop()
         _ui.update {
             it.copy(
                 listening = true,

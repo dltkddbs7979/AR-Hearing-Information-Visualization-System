@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.augmented_reality.domain.model.AppSettings
@@ -35,6 +36,8 @@ class SettingsRepositoryImpl @Inject constructor(
             prefs[KEY_LANGUAGE] = updated.languageTag
             prefs[KEY_DIRECTION] = updated.directionEstimationEnabled
             prefs[KEY_DEBUG] = updated.debugMode
+            prefs[KEY_STUDY] = updated.studyLogEnabled
+            prefs[KEY_HOLD] = updated.captionHoldMs.coerceIn(2_000L, 12_000L)
         }
     }
 
@@ -50,6 +53,8 @@ class SettingsRepositoryImpl @Inject constructor(
             languageTag = this[KEY_LANGUAGE] ?: "ko-KR",
             directionEstimationEnabled = this[KEY_DIRECTION] ?: false,
             debugMode = this[KEY_DEBUG] ?: false,
+            studyLogEnabled = this[KEY_STUDY] ?: false,
+            captionHoldMs = this[KEY_HOLD] ?: 5_000L,
         )
     }
 
@@ -60,5 +65,7 @@ class SettingsRepositoryImpl @Inject constructor(
         val KEY_LANGUAGE = stringPreferencesKey("language")
         val KEY_DIRECTION = booleanPreferencesKey("direction_enabled")
         val KEY_DEBUG = booleanPreferencesKey("debug_mode")
+        val KEY_STUDY = booleanPreferencesKey("study_log")
+        val KEY_HOLD = longPreferencesKey("caption_hold_ms")
     }
 }

@@ -110,7 +110,7 @@ class MouthMotionTracker(
     }
 
     private fun trim(now: Long) {
-        val cutoff = now - config.historyMs
+        val cutoff = now - config.lipArchiveMs.coerceAtLeast(config.historyMs)
         while (history.isNotEmpty() && history.first().timestamp < cutoff) {
             history.removeFirst()
         }
@@ -130,6 +130,6 @@ class MouthMotionTracker(
     private class Step(val time: Long, val delta: Float)
 
     private companion object {
-        const val WINDOW_MS = 450L
+        const val WINDOW_MS = 350L
     }
 }

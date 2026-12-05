@@ -90,6 +90,12 @@ fun SettingsScreen(
             onValueChange = viewModel::setAlpha,
             valueRange = 0.45f..0.95f,
         )
+        SectionTitle("최종 자막 유지 ${settings.captionHoldMs / 1000}초")
+        Slider(
+            value = settings.captionHoldMs / 1000f,
+            onValueChange = viewModel::setCaptionHoldSeconds,
+            valueRange = 2f..12f,
+        )
         SectionTitle("음성 인식 언어")
         Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -118,6 +124,16 @@ fun SettingsScreen(
             title = "디버그 정보",
             checked = settings.debugMode,
             onCheckedChange = viewModel::setDebug,
+        )
+        ToggleRow(
+            title = "스터디 시간 기록",
+            checked = settings.studyLogEnabled,
+            onCheckedChange = viewModel::setStudyLog,
+        )
+        Text(
+            "켠 경우에만 자막 시각과 화자 번호를 기기에 남깁니다. 음성 원본과 대화 전문은 저장하지 않습니다.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(12.dp))
         Text(

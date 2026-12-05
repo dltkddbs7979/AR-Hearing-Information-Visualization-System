@@ -8,8 +8,9 @@ import com.example.augmented_reality.domain.model.SubtitleAnchor
 import com.example.augmented_reality.domain.model.ViewGeometry
 
 class SubtitlePresenter(
-    private val finalTtlMs: Long = 4_000L,
+    var finalTtlMs: Long = 5_000L,
     private val followLerp: Float = 0.45f,
+    private val faceLostHoldMs: Long = 1_000L,
 ) {
     private val items = LinkedHashMap<Long, Item>()
     private var frozenSerial = -1L
@@ -30,6 +31,8 @@ class SubtitlePresenter(
             targetY = item.targetY,
             updatedAt = now,
             status = item.status,
+            lastSeen = item.lastSeen,
+            parked = item.parked,
         )
     }
 
@@ -41,7 +44,6 @@ class SubtitlePresenter(
         now: Long,
     ) {
         if (segment.recognizedText.isBlank() || !geometry.isValid) return
-        dropAbandonedPartials(segment.speechId)
         val speakerFace = faces.firstOrNull { it.trackId == match.trackId && it.screenCenterX != null }
         val useSpeaker = match.matchingStatus == MatchingStatus.MATCHED && speakerFace != null
         val targetX = if (useSpeaker) speakerFace.screenCenterX!! else geometry.viewWidth / 2f
@@ -60,21 +62,26 @@ class SubtitlePresenter(
                 targetY = targetY,
                 updatedAt = now,
                 status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus,
+                lastSeen = now,
             )
         } else {
-            val attachNow = useSpeaker && (existing.isGlobal || existing.trackId != speakerFace.trackId)
+            val locked = existing.trackId != null && !existing.parked
+            val attachNow = !locked && useSpeaker && (existing.isGlobal || existing.trackId != speakerFace.trackId)
             existing.text = segment.recognizedText
-            existing.trackId = if (useSpeaker) speakerFace.trackId else null
-            existing.isGlobal = !useSpeaker
-            existing.isFinal = segment.isFinal
-            existing.targetX = targetX
-            existing.targetY = targetY
+            if (!locked) {
+                existing.trackId = if (useSpeaker) speakerFace.trackId else null
+                existing.isGlobal = !useSpeaker
+                existing.status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus
+                existing.targetX = targetX
+                existing.targetY = targetY
+            }
+            existing.isFinal = segment.isFinal || existing.isFinal
             existing.updatedAt = now
-            existing.status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus
+            existing.lastSeen = now
             if (attachNow) {
                 existing.screenX = targetX
                 existing.screenY = targetY
-            } else {
+            } else if (!locked) {
                 stepTowardTarget(existing)
             }
         }
@@ -84,16 +91,29 @@ class SubtitlePresenter(
     fun onFaces(faces: List<FaceTrack>, now: Long) {
         for (item in items.values) {
             val trackId = item.trackId ?: continue
-            val face = faces.firstOrNull { it.trackId == trackId && it.screenCenterX != null } ?: continue
-            item.targetX = face.screenCenterX ?: item.targetX
-            item.targetY = face.screenBox?.top ?: face.screenCenterY ?: item.targetY
-            item.updatedAt = if (item.isFinal) item.updatedAt else now
-            stepTowardTarget(item)
+            val face = faces.firstOrNull { it.trackId == trackId && it.screenCenterX != null }
+            if (face != null) {
+                item.missingSince = 0L
+                if (item.parked) {
+                    item.parked = false
+                    item.isGlobal = false
+                }
+                item.targetX = face.screenCenterX ?: item.targetX
+                item.targetY = face.screenBox?.top ?: face.screenCenterY ?: item.targetY
+                item.updatedAt = if (item.isFinal) item.updatedAt else now
+                stepTowardTarget(item)
+            } else if (!item.parked) {
+                if (item.missingSince == 0L) item.missingSince = now
+                if (now - item.missingSince >= faceLostHoldMs) {
+                    item.parked = true
+                    item.isGlobal = true
+                }
+            }
         }
     }
 
     fun snapshot(now: Long): List<SubtitleAnchor> {
-        val expired = items.values.filter { it.isFinal && now - it.updatedAt > finalTtlMs }.map { it.speechId }
+        val expired = items.values.filter { it.isFinal && now - it.updatedAt > holdFor(it.text) }.map { it.speechId }
         expired.forEach { items.remove(it) }
         return items.values.map { item ->
             SubtitleAnchor(
@@ -107,6 +127,7 @@ class SubtitlePresenter(
                 isFinal = item.isFinal,
                 isGlobal = item.isGlobal,
                 status = item.status,
+                borderArgb = borderFor(item.trackId),
             )
         }
     }
@@ -115,16 +136,19 @@ class SubtitlePresenter(
         items.clear()
     }
 
-    private fun dropAbandonedPartials(newSpeechId: Long) {
-        val stale = items.values.filter { !it.isFinal && it.speechId != newSpeechId }.map { it.speechId }
-        stale.forEach { items.remove(it) }
+    private fun holdFor(text: String): Long = maxOf(finalTtlMs, text.length * 80L)
+
+    private fun borderFor(trackId: Long?): Int = when {
+        trackId == null -> 0
+        trackId % 2L == 0L -> 0xFF7EC8FF.toInt()
+        else -> 0xFFFFC14D.toInt()
     }
 
     private fun trimOldFinals() {
         val finals = items.values.filter { it.isFinal }
-        if (finals.size <= 3) return
+        if (finals.size <= 6) return
         finals.sortedBy { it.updatedAt }
-            .take(finals.size - 3)
+            .take(finals.size - 6)
             .forEach { items.remove(it.speechId) }
     }
 
@@ -145,5 +169,8 @@ class SubtitlePresenter(
         var targetY: Float,
         var updatedAt: Long,
         var status: MatchingStatus,
+        var lastSeen: Long = updatedAt,
+        var missingSince: Long = 0L,
+        var parked: Boolean = false,
     )
 }

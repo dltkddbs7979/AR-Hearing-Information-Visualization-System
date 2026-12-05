@@ -149,6 +149,17 @@ fun ConversationScreen(
                 .padding(horizontal = if (landscape) 10.dp else 16.dp, vertical = if (landscape) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (ui.pairingPrompt.isNotBlank()) {
+                Text(
+                    ui.pairingPrompt,
+                    color = Color(0xFF071018),
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Amber, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
             if (showDebug) {
                 MatchReadoutCard(ui.matchReadout, enrolled = ui.enrolledCount > 0)
                 if (ui.matchingNote.isNotBlank()) {
@@ -255,6 +266,18 @@ fun ConversationScreen(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = viewModel::beginPairing,
+                    shape = RoundedCornerShape(12.dp),
+                    color = Ink.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                ) {
+                    Text(
+                        text = "연결",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
                 Surface(
                     onClick = { showDebug = !showDebug },
                     shape = RoundedCornerShape(12.dp),
@@ -412,6 +435,8 @@ private fun debugText(ui: ConversationUiState): String {
         appendLine("method=${ui.direction.estimationMethod} valid=${ui.direction.isValid} assumed=${ui.direction.geometryAssumed}")
         appendLine("capability=${ui.capability} source=${ui.profile?.selectedSource} ch=${ui.profile?.channelCount}")
         appendLine("speaker=${ui.activeSpeakerName.ifBlank { "-" }} match=${ui.match?.matchingStatus} track=${ui.match?.trackId} score=${ui.match?.matchingConfidence}")
+        appendLine(ui.captionDebug)
+        appendLine("engine=${ui.recognition.engine} session partial=${ui.recognition.partialText}")
         appendLine("speech=${ui.anchors.joinToString(" | ") { it.text }}")
         if (ui.direction.estimationMethod == EstimationMethod.GCC_PHAT) {
             appendLine("gcc-phat")

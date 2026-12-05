@@ -1,6 +1,7 @@
 package com.example.augmented_reality.presentation.overlay
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -113,6 +114,7 @@ private fun SubtitleLayer(
                     isFinal = anchor.isFinal,
                     fontSizeSp = fontSizeSp,
                     backgroundAlpha = backgroundAlpha,
+                    borderArgb = anchor.borderArgb,
                 )
             }
         },
@@ -154,6 +156,7 @@ fun SubtitleBubble(
     fontSizeSp: Float,
     backgroundAlpha: Float,
     modifier: Modifier = Modifier,
+    borderArgb: Int = 0,
 ) {
     Box(
         modifier = modifier
@@ -164,6 +167,7 @@ fun SubtitleBubble(
             contentColor = Foam,
             shape = RoundedCornerShape(18.dp),
             shadowElevation = 6.dp,
+            border = if (borderArgb == 0) null else BorderStroke(2.dp, Color(borderArgb)),
         ) {
             Text(
                 text = if (isFinal) text else "인식 중  $text",
