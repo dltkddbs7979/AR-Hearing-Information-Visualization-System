@@ -14,7 +14,8 @@ import javax.inject.Singleton
  * sherpa-onnx 화자 임베딩.
  * CAM++(중·영 16 kHz advanced), ERes2NetV2(짧은 발화), WeSpeaker ResNet34(CN-Celeb).
  * SpeechBrain ECAPA-TDNN은 sherpa가 읽는 ONNX로 배포되지 않아 넣지 않는다.
- * 모델 파일이 없으면 [identify]는 ran=false를 돌려 MFCC 비교가 이어서 동작한다.
+ * 모델 파일이 없거나 0.5초 미만이라 임베딩이 비면 [identify]는 ran=false를 돌려 MFCC 비교가 이어서 동작한다.
+ * 그 경우를 미등록 목소리로 거절하지 않는다.
  */
 @Singleton
 class NeuralSpeakers @Inject constructor(
@@ -55,17 +56,7 @@ class NeuralSpeakers @Inject constructor(
         val sample = embed(samples)
         val enrolled = people.filter { person -> person.embeddings.isNotEmpty() }
         if (sample.isEmpty() || enrolled.isEmpty()) {
-            return Verdict(
-                ran = true,
-                personId = null,
-                similarity = 0f,
-                detail = if (sample.isEmpty()) {
-                    "임베딩을 만들지 못했습니다"
-                } else {
-                    "저장된 임베딩이 없습니다. 첫 화면에서 다시 저장하세요."
-                },
-                rejected = true,
-            )
+            return Verdict(ran = false, personId = null, similarity = -1f, detail = "", rejected = false)
         }
         val ranked = enrolled.map { person ->
             person to SpeakerScores.votes(sample, person.embeddings)
@@ -90,6 +81,7 @@ class NeuralSpeakers @Inject constructor(
         return try {
             stream.acceptWaveform(samples, 16_000)
             stream.inputFinished()
+            if (!extractor.isReady(stream)) return FloatArray(0)
             extractor.compute(stream)
         } finally {
             stream.release()

@@ -49,14 +49,12 @@ import com.example.augmented_reality.presentation.theme.Panel
 @Composable
 fun HomeScreen(
     onStart: () -> Unit,
-    onEnroll: (Int) -> Unit,
     onSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val probing by viewModel.probing.collectAsStateWithLifecycle()
-    val slots by viewModel.slots.collectAsStateWithLifecycle()
     var cameraGranted by remember { mutableStateOf(false) }
     var micGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -79,10 +77,8 @@ fun HomeScreen(
                     Manifest.permission.RECORD_AUDIO,
                 ) == PackageManager.PERMISSION_GRANTED
                 if (micGranted) viewModel.probe()
-                viewModel.refreshPeople()
             }
         }
-        viewModel.refreshPeople()
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -108,7 +104,7 @@ fun HomeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "말하는 얼굴 위에 한국어 자막을 붙입니다. 입 움직임과 음성이 맞지 않거나 입이 잘 안 보이면 화면 아래 자막으로 둡니다.",
+            text = "말하는 사람의 입 움직임에 한국어 자막을 붙입니다. 얼굴이나 목소리는 저장하지 않습니다. 입이 잘 안 보이거나 두 입이 같이 움직이면 화면 아래 자막으로 둡니다.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -133,23 +129,6 @@ fun HomeScreen(
                 text = "입력 ${profile?.channelCount ?: 0}채널 · ${profile?.sampleRate ?: 0}Hz · ${profile?.selectedSource}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        slots.forEach { slot ->
-            VoiceSlotCard(
-                index = slot.index,
-                savedName = slot.name,
-                enabled = cameraGranted && micGranted,
-                onSave = {
-                    if (cameraGranted && micGranted) {
-                        onEnroll(slot.index)
-                    } else {
-                        permissionLauncher.launch(
-                            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
-                        )
-                    }
-                },
-                onClear = { viewModel.clearSlot(slot.index) },
             )
         }
         Button(
@@ -196,47 +175,6 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.permission_settings))
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceSlotCard(
-    index: Int,
-    savedName: String?,
-    enabled: Boolean,
-    onSave: () -> Unit,
-    onClear: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Panel, RoundedCornerShape(16.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("목소리 $index", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
-        Text(
-            text = if (savedName == null) "비어 있음. 이 칸에 얼굴과 목소리를 저장합니다." else "저장됨 · $savedName",
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Button(
-            onClick = onSave,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Amber),
-        ) {
-            Text(
-                when {
-                    !enabled -> "권한 허용 후 저장"
-                    savedName == null -> "이 칸에 저장"
-                    else -> "이 칸 다시 저장"
-                },
-            )
-        }
-        if (savedName != null) {
-            OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
-                Text("이 칸 지우기")
             }
         }
     }

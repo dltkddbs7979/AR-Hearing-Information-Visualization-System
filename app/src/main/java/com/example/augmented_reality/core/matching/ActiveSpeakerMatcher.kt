@@ -60,6 +60,10 @@ class ActiveSpeakerMatcher @Inject constructor(
         val ranked = eligible.map { face ->
             scoreFace(face, request.mouthSamples, windows, windowStart, windowEnd)
         }.sortedByDescending { it.score }
+        if (speakersSwitched(request.mouthSamples, windowStart, windowEnd)) {
+            lock = null
+            return unmatched(speech, ranked.firstOrNull()?.score ?: 0f, now, MatchingStatus.AMBIGUOUS)
+        }
         val scored = liftSoloCandidate(ranked)
         return holdOr(speech, now, faces, decideFresh(speech, scored, now), scored)
     }
@@ -174,10 +178,36 @@ class ActiveSpeakerMatcher @Inject constructor(
             return unmatched(speech, fresh.matchingConfidence, now, MatchingStatus.NO_FACE)
         }
         if (held.trackId != current.trackId && fresh.matchingStatus == MatchingStatus.MATCHED) {
-            return fresh
+            return fresh.copy(previousTrackId = current.trackId)
         }
         val shown = if (held.trackId == current.trackId && lockedNow > 0f) lockedNow else held.score
         return matched(speech, held.trackId, shown, now)
+    }
+
+    private fun speakersSwitched(
+        samples: List<TimedMouthSample>,
+        windowStart: Long,
+        windowEnd: Long,
+    ): Boolean {
+        if (windowEnd - windowStart < 700L) return false
+        val middle = windowStart + (windowEnd - windowStart) / 2
+        val early = dominant(samples, windowStart, middle)
+        val late = dominant(samples, middle, windowEnd)
+        return early != null && late != null && early != late
+    }
+
+    private fun dominant(samples: List<TimedMouthSample>, from: Long, to: Long): Long? {
+        val totals = HashMap<Long, Float>()
+        for (sample in samples) {
+            if (sample.timestamp !in from..to) continue
+            if (!sample.sustained || sample.motion < config.minMotion || sample.quality < config.minMouthQuality) continue
+            totals[sample.trackId] = (totals[sample.trackId] ?: 0f) + sample.motion
+        }
+        val ordered = totals.entries.sortedByDescending { it.value }
+        val best = ordered.firstOrNull() ?: return null
+        val second = ordered.getOrNull(1)?.value ?: 0f
+        if (best.value - second < best.value * 0.25f) return null
+        return best.key
     }
 
     private fun matched(speech: SpeechSegment, trackId: Long, score: Float, now: Long) = SpeakerMatch(
@@ -205,4 +235,15 @@ class ActiveSpeakerMatcher @Inject constructor(
         val challengerId: Long?,
         val challengerSince: Long,
     )
+}
+
+/** 입 점수 창이 차지 않아도, 지금 더 움직이는 입에 부분 자막을 바로 붙인다. */
+fun immediateTalker(faces: List<FaceTrack>, minMotion: Float = 0.04f): Long? {
+    val moving = faces
+        .filter { it.state == TrackState.ACTIVE && it.mouthMotionScore >= minMotion && it.mouthQuality >= 0.2f }
+        .sortedByDescending { it.mouthMotionScore }
+    val best = moving.firstOrNull() ?: return null
+    val second = moving.getOrNull(1) ?: return best.trackId
+    if (second.mouthMotionScore >= best.mouthMotionScore * 0.85f) return null
+    return best.trackId
 }

@@ -2,6 +2,7 @@ package com.example.augmented_reality.presentation.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -22,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -32,12 +36,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,8 +69,10 @@ fun ConversationScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val orientation = LocalConfiguration.current.orientation
-    val density = LocalDensity.current
+    val landscape = orientation == Configuration.ORIENTATION_LANDSCAPE
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    var showDebug by remember { mutableStateOf(ui.settings.debugMode) }
+    var panelHeightPx by remember { mutableFloatStateOf(0f) }
     val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
         PackageManager.PERMISSION_GRANTED
     val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -122,16 +128,15 @@ fun ConversationScreen(
                     .fillMaxSize()
                     .onViewSize(viewModel),
             ) {
-                val bottomInset = with(density) { if (ui.listening) 210.dp.toPx() else 320.dp.toPx() }
                 ArOverlay(
                     faces = ui.faces,
                     anchors = ui.anchors,
                     activeTrackId = ui.match?.trackId,
-                    showTrackIds = ui.settings.debugMode,
+                    showTrackIds = showDebug,
                     namesByTrack = ui.namesByTrack,
                     fontSizeSp = ui.settings.fontSizeSp,
                     backgroundAlpha = ui.settings.backgroundAlpha,
-                    bottomInsetPx = bottomInset,
+                    bottomInsetPx = panelHeightPx,
                 )
             }
         }
@@ -139,14 +144,27 @@ fun ConversationScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Ink.copy(alpha = 0.88f))
+                .onSizeChanged { panelHeightPx = it.height.toFloat() }
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = if (landscape) 10.dp else 16.dp, vertical = if (landscape) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            MatchReadoutCard(ui.matchReadout, enrolled = ui.enrolledCount > 0)
-            if (ui.matchingNote.isNotBlank()) {
-                Text(ui.matchingNote, color = Amber, fontSize = 13.sp)
+            if (showDebug) {
+                MatchReadoutCard(ui.matchReadout, enrolled = ui.enrolledCount > 0)
+                if (ui.matchingNote.isNotBlank()) {
+                    Text(ui.matchingNote, color = Amber, fontSize = 13.sp)
+                }
+                Text(speakerLine(ui), color = Color(0xFFB7C3CE), fontSize = 12.sp)
+                Text(
+                    text = debugText(ui),
+                    color = Color(0xFFD5E2EA),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xCC071018), RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                )
             }
             if (!cameraGranted || !micGranted) {
                 Text(
@@ -191,37 +209,32 @@ fun ConversationScreen(
                 }
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(statusLine(ui), color = Color.White, fontSize = 14.sp)
-                    Text(speakerLine(ui), color = Color(0xFFB7C3CE), fontSize = 12.sp)
-                }
-                Button(
-                    onClick = onClose,
-                    colors = ButtonDefaults.buttonColors(containerColor = Amber),
-                ) {
-                    Text(stringResource(R.string.end_conversation))
-                }
+                Text(
+                    text = statusLine(ui),
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = if (landscape) 140.dp else 180.dp),
+                )
                 SubtitleModeButton(
                     speakerAnchored = ui.settings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED,
                     onClick = viewModel::toggleSubtitleMode,
-                    modifier = Modifier.padding(start = 8.dp),
                 )
-            }
-            if (ui.settings.debugMode) {
-                Text(
-                    text = debugText(ui),
-                    color = Color(0xFFD5E2EA),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xCC071018), RoundedCornerShape(10.dp))
-                        .padding(8.dp),
-                )
+                Button(
+                    onClick = onClose,
+                    colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(stringResource(R.string.end_conversation), fontSize = 13.sp)
+                }
             }
         }
         Row(
@@ -241,6 +254,19 @@ fun ConversationScreen(
                     .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = { showDebug = !showDebug },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (showDebug) Amber else Ink.copy(alpha = 0.55f),
+                    contentColor = if (showDebug) Color(0xFF2A1D00) else Color.White,
+                ) {
+                    Text(
+                        text = "디버그",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             if (cameraGranted) {
                 Surface(
                     onClick = viewModel::toggleCamera,
@@ -257,6 +283,7 @@ fun ConversationScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -270,7 +297,7 @@ private fun MatchReadoutCard(readout: MatchReadout, enrolled: Boolean) {
     ) {
         Text("매칭 값", color = Amber, fontSize = 12.sp)
         if (!enrolled) {
-            Text("등록된 목소리·얼굴이 없습니다. 첫 화면에서 등록하세요.", color = Color.White, fontSize = 12.sp)
+            Text("입 움직임으로 화자를 고릅니다. 목소리나 얼굴을 미리 저장하지 않습니다.", color = Color.White, fontSize = 12.sp)
             return
         }
         val voice = if (readout.voiceSimilarity < 0f) "대기" else "${(readout.voiceSimilarity * 100).toInt()}%"
@@ -369,18 +396,22 @@ private fun speakerLine(ui: ConversationUiState): String {
 
 private fun debugText(ui: ConversationUiState): String {
     val faces = ui.faces.joinToString("\n") { face ->
-        "id=${face.trackId} state=${face.state} q=${"%.2f".format(face.mouthQuality)} motion=${"%.3f".format(face.mouthMotionScore)} sustained=${face.mouthSustained} h=${face.boundingBox.height.toInt()} hits=${face.hitCount}"
+        "id=${face.trackId} mar=${"%.3f".format(face.mar)} jaw=${if (face.jawOpen < 0f) "-" else "%.2f".format(face.jawOpen)} score=${"%.3f".format(face.mouthMotionScore)} sustained=${face.mouthSustained}"
     }
     val latency = if (ui.recognition.partialLatencyMs >= 0) "${ui.recognition.partialLatencyMs}ms" else "-"
     return buildString {
-        appendLine("faces=${ui.frameStats.faceCount} fps=${"%.1f".format(ui.frameStats.fps)} process=${ui.frameStats.lastProcessMs}ms")
+        appendLine("faces=${ui.frameStats.faceCount} detector=${ui.frameStats.detector.ifBlank { "-" }} fps=${"%.1f".format(ui.frameStats.fps)} process=${ui.frameStats.lastProcessMs}ms")
         appendLine("analysis=${ui.frameStats.analysisWidth}x${ui.frameStats.analysisHeight} rot=${ui.frameStats.rotationDegrees}")
-        appendLine("asr=${ui.recognition.backend} onDevice=${ui.recognition.usingOnDevice} partialLatency=$latency")
-        appendLine("vad=${ui.voice.active} rms=${"%.1f".format(ui.voice.rmsDb)} source=${ui.voice.source}")
+        appendLine("engine=${ui.recognition.engine.ifBlank { ui.recognition.backend }} restarts=${ui.recognition.restartCount}")
+        appendLine("partial=${latency} final=${if (ui.recognition.finalLatencyMs >= 0) "${ui.recognition.finalLatencyMs}ms" else "-"} onDevice=${if (ui.recognition.onDevicePartialMs >= 0) "${ui.recognition.onDevicePartialMs}ms" else "-"} service=${if (ui.recognition.servicePartialMs >= 0) "${ui.recognition.servicePartialMs}ms" else "-"}")
+        appendLine("vad=${ui.voice.active} rms=${"%.1f".format(ui.voice.rmsDb)} cue=${ui.voice.cue}")
+        appendLine("partialText=${ui.recognition.partialText}")
+        appendLine("finalText=${ui.recognition.finalText}")
+        if (ui.recognition.lastError.isNotBlank()) appendLine("lastError=${ui.recognition.lastError}")
         appendLine("azimuth=${ui.direction.azimuth} raw=${ui.direction.rawAzimuth} conf=${ui.direction.confidence}")
         appendLine("method=${ui.direction.estimationMethod} valid=${ui.direction.isValid} assumed=${ui.direction.geometryAssumed}")
         appendLine("capability=${ui.capability} source=${ui.profile?.selectedSource} ch=${ui.profile?.channelCount}")
-        appendLine("match=${ui.match?.matchingStatus} track=${ui.match?.trackId} score=${ui.match?.matchingConfidence}")
+        appendLine("speaker=${ui.activeSpeakerName.ifBlank { "-" }} match=${ui.match?.matchingStatus} track=${ui.match?.trackId} score=${ui.match?.matchingConfidence}")
         appendLine("speech=${ui.anchors.joinToString(" | ") { it.text }}")
         if (ui.direction.estimationMethod == EstimationMethod.GCC_PHAT) {
             appendLine("gcc-phat")

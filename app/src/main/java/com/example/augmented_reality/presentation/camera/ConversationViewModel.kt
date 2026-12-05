@@ -15,7 +15,9 @@ import com.example.augmented_reality.core.matching.SpeakerDecision
 import com.example.augmented_reality.core.matching.SubtitlePresenter
 import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.core.matching.VoiceActivityWindow
+import com.example.augmented_reality.core.matching.continuedUtterance
 import com.example.augmented_reality.core.matching.enrolledMatch
+import com.example.augmented_reality.core.matching.immediateTalker
 import com.example.augmented_reality.core.matching.signatureDistance
 import com.example.augmented_reality.core.util.MonotonicClock
 import com.example.augmented_reality.data.audio.NeuralSpeakers
@@ -125,6 +127,10 @@ class ConversationViewModel @Inject constructor(
     private var enrollJob: kotlinx.coroutines.Job? = null
     private var latestDecision = SpeakerDecision()
     private var handoffTrackId: Long? = null
+    private var sealedSpeechId = 0L
+    private var sealedTrackId: Long? = null
+    private var frozenSpeechId = 0L
+    private var frozenPrefix = ""
     private var overlapSealed = false
     private var lastCutAt = 0L
     private var anchoredSpeechId = 0L
@@ -259,9 +265,7 @@ class ConversationViewModel @Inject constructor(
         matchSpeaker.resetVisual()
         gate.reset()
         people.clear()
-        people.addAll(peopleStore.load())
-        if (people.size == 1) camera.setFrontCamera(true)
-        if (people.isNotEmpty()) beginListening() else beginWithoutEnrollment()
+        beginWithoutEnrollment()
     }
 
     fun enrollForegroundFace() {
@@ -430,26 +434,87 @@ class ConversationViewModel @Inject constructor(
         val now = segment.endTimestamp
         val faces = screenFaces(geometry)
         val since = segment.startTimestamp - speakerConfig.timingPadMs - speakerConfig.historyMs
-        val match = if (people.isNotEmpty() && latestSettings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
+        val hadFrozen = frozenSpeechId == segment.speechId && frozenPrefix.isNotBlank()
+        val forcedTrack = if (!hadFrozen && segment.isFinal && segment.speechId == sealedSpeechId) sealedTrackId else null
+        if (!hadFrozen && segment.isFinal && segment.speechId == sealedSpeechId) {
+            sealedSpeechId = 0L
+            sealedTrackId = null
+        }
+        val shown = peelFrozen(segment)
+        val visual = matchSpeaker.executeVisual(
+            VisualMatchRequest(
+                speech = segment,
+                faces = faces,
+                mouthSamples = facesRepository.recentMouth(since),
+                voice = voiceWindow.snapshot(now),
+                coordinateValid = geometry.isValid,
+                subtitleMode = latestSettings.subtitleMode,
+                now = now,
+            ),
+        )
+        val live = if (people.isNotEmpty() && latestSettings.subtitleMode == SubtitleMode.SPEAKER_ANCHORED) {
             enrolledMatch(segment.speechId, latestDecision, handoffTrackId, now)
         } else {
-            matchSpeaker.executeVisual(
-                VisualMatchRequest(
-                    speech = segment,
-                    faces = faces,
-                    mouthSamples = facesRepository.recentMouth(since),
-                    voice = voiceWindow.snapshot(now),
-                    coordinateValid = geometry.isValid,
-                    subtitleMode = latestSettings.subtitleMode,
-                    now = now,
-                ),
+            null
+        }
+        val talkingNow = if (!segment.isFinal && visual.matchingStatus != MatchingStatus.MATCHED) {
+            immediateTalker(faces)
+        } else {
+            null
+        }
+        val match = when {
+            forcedTrack != null -> SpeakerMatch(
+                speechId = segment.speechId,
+                trackId = forcedTrack,
+                matchingConfidence = visual.matchingConfidence,
+                matchingTimestamp = now,
+                matchingStatus = MatchingStatus.MATCHED,
             )
+            visual.matchingStatus == MatchingStatus.MATCHED -> visual
+            talkingNow != null -> SpeakerMatch(
+                speechId = segment.speechId,
+                trackId = talkingNow,
+                matchingConfidence = 0.7f,
+                matchingTimestamp = now,
+                matchingStatus = MatchingStatus.MATCHED,
+            )
+            visual.matchingStatus == MatchingStatus.AMBIGUOUS -> visual
+            live != null && !segment.isFinal -> live
+            else -> visual
+        }
+        if (
+            !segment.isFinal &&
+            people.isEmpty() &&
+            visual.previousTrackId != null &&
+            segment.speechId == anchoredSpeechId &&
+            now - anchoredAt >= 500L &&
+            now - lastCutAt >= 450L
+        ) {
+            val kept = match.copy(trackId = visual.previousTrackId, matchingStatus = MatchingStatus.MATCHED)
+            if (shown.recognizedText.isNotBlank()) {
+                presenter.onSpeech(shown, kept, faces, geometry, now)
+            }
+            presenter.onFaces(faces, now)
+            _ui.update {
+                it.copy(
+                    faces = faces,
+                    anchors = presenter.snapshot(now),
+                    match = kept,
+                    settings = latestSettings,
+                    frameStats = latestStats,
+                    voice = latestVoice,
+                )
+            }
+            sealOnTrack(visual.previousTrackId)
+            return
         }
         if (match.trackId != null && anchoredSpeechId != segment.speechId) {
             anchoredSpeechId = segment.speechId
             anchoredAt = now
         }
-        presenter.onSpeech(segment, match, faces, geometry, now)
+        if (shown.recognizedText.isNotBlank()) {
+            presenter.onSpeech(shown, match, faces, geometry, now)
+        }
         presenter.onFaces(faces, now)
         _ui.update {
             it.copy(
@@ -488,7 +553,7 @@ class ConversationViewModel @Inject constructor(
         val open = latestSegment?.takeIf { segment -> !segment.isFinal && segment.recognizedText.isNotBlank() }
         val anchoredFor = if (open?.speechId == anchoredSpeechId) now - anchoredAt else 0L
         val shouldSeal = open != null && decision.previousTrackId != null && now - lastCutAt >= 450L &&
-            anchoredFor >= 900L &&
+            anchoredFor >= 500L &&
             (decision.changed || (decision.overlap && !overlapSealed))
         if (decision.changed && !shouldSeal) {
             anchoredAt = now
@@ -499,10 +564,33 @@ class ConversationViewModel @Inject constructor(
             overlapSealed = true
         }
         if (!shouldSeal) return
-        lastCutAt = now
-        handoffTrackId = decision.previousTrackId
-        speech.cutUtterance()
-        handoffTrackId = null
+        sealOnTrack(decision.previousTrackId)
+    }
+
+    private fun peelFrozen(segment: SpeechSegment): SpeechSegment {
+        if (frozenSpeechId == 0L || segment.speechId != frozenSpeechId || frozenPrefix.isBlank()) return segment
+        val rest = continuedUtterance(segment.recognizedText, frozenPrefix)
+        if (segment.isFinal) {
+            frozenPrefix = ""
+            frozenSpeechId = 0L
+            sealedSpeechId = 0L
+            sealedTrackId = null
+        }
+        if (rest == null) return segment.copy(recognizedText = "")
+        return if (rest == segment.recognizedText.trim()) segment else segment.copy(recognizedText = rest)
+    }
+
+    private fun sealOnTrack(trackId: Long?) {
+        val open = latestSegment?.takeIf { segment -> !segment.isFinal && segment.recognizedText.isNotBlank() } ?: return
+        if (trackId == null) return
+        val prefix = open.recognizedText.trim()
+        if (prefix.isBlank() || (open.speechId == frozenSpeechId && prefix == frozenPrefix)) return
+        sealedSpeechId = open.speechId
+        sealedTrackId = trackId
+        lastCutAt = clock.elapsedRealtimeMs()
+        frozenSpeechId = open.speechId
+        frozenPrefix = prefix
+        presenter.freeze(open.speechId, lastCutAt)
     }
 
     private fun startRecognition(enrolled: Boolean) {
@@ -521,7 +609,9 @@ class ConversationViewModel @Inject constructor(
                 enrolling = false,
                 enrolledCount = people.size,
                 enrolledNames = people.map { person -> person.name },
-                matchingNote = if (enrolled) {
+                matchingNote = if (enrolled && people.size >= 2) {
+                    "입이 움직이는 사람에게 바로 붙입니다."
+                } else if (enrolled) {
                     "저장된 목소리로 화자를 고른 뒤 자막을 붙입니다."
                 } else {
                     "듣는 중입니다."
@@ -533,7 +623,12 @@ class ConversationViewModel @Inject constructor(
             return
         }
         if (enrolled && people.size >= 2) {
-            turnJob = viewModelScope.launch { runVoiceTurns() }
+            viewModelScope.launch {
+                delay(400)
+                if (!listeningStarted) return@launch
+                voiceCapture.stopLive()
+                speech.start(latestSettings.languageTag)
+            }
             return
         }
         viewModelScope.launch {
@@ -617,70 +712,6 @@ class ConversationViewModel @Inject constructor(
             modelLine = lastModelDetail,
             voiceRejected = voiceRejected,
         )
-    }
-
-    private suspend fun runVoiceTurns() {
-        delay(350)
-        while (listeningStarted) {
-            _ui.update { it.copy(matchingNote = "다음 문장 전에 목소리를 확인하고 있습니다.") }
-            val samples = withContext(Dispatchers.IO) { voiceCapture.captureVoiced() }
-            if (!listeningStarted) return
-            val neuralMatched = rememberNeural(samples)
-            if (!neuralMatched) {
-                val print = VoicePrints.extract(samples, 16_000)
-                voiceRejected = false
-                lastModelDetail = ""
-                if (print != null && people.isNotEmpty()) {
-                    val best = people.maxBy { VoicePrints.similarity(print, VoicePrint(it.pitchHz, it.mfcc)) }
-                    lastVoicePitch = print.pitchHz
-                    lastVoiceSimilarity = VoicePrints.similarity(print, VoicePrint(best.pitchHz, best.mfcc))
-                }
-                voicedPersonId = print?.let { VoicePrints.identify(it, people.toList()) }
-            }
-            val name = people.firstOrNull { it.id == voicedPersonId }?.name
-            _ui.update {
-                it.copy(
-                    matchingNote = when {
-                        name != null -> "$name 목소리로 들었습니다. 자막을 붙입니다."
-                        voiceRejected -> "등록되지 않은 목소리(OTHER)입니다. 이 문장은 얼굴에 붙이지 않습니다."
-                        else -> "저장된 목소리와 확실히 같지 않아 입 움직임으로 봅니다."
-                    },
-                )
-            }
-            refreshKnownSpeaker()
-            val startedAt = clock.elapsedRealtimeMs()
-            speech.startUtterance(latestSettings.languageTag)
-            var sawUtterance = false
-            var otherSince = 0L
-            while (listeningStarted && clock.elapsedRealtimeMs() - startedAt < 12_000L) {
-                val open = speech.status.value.utteranceOpen
-                if (open) sawUtterance = true
-                if (sawUtterance && !open) break
-                val now = clock.elapsedRealtimeMs()
-                if (otherMouthTookOver()) {
-                    if (otherSince == 0L) otherSince = now
-                    if (now - otherSince >= 350L) break
-                } else {
-                    otherSince = 0L
-                }
-                delay(80)
-            }
-            if (speech.status.value.utteranceOpen) speech.cutUtterance()
-            speech.stop()
-            voicedPersonId = null
-            voiceRejected = false
-            delay(250)
-        }
-    }
-
-    private fun otherMouthTookOver(): Boolean {
-        val mine = voicedPersonId ?: return false
-        val myTrack = latestDecision.takeIf { it.personId == mine }?.trackId ?: return false
-        val mineQuiet = latestFaces.none { it.trackId == myTrack && it.mouthSustained }
-        val otherTalking = latestFaces.any {
-            it.trackId != myTrack && it.state == TrackState.ACTIVE && it.mouthSustained && it.mouthMotionScore >= 0.08f
-        }
-        return mineQuiet && otherTalking
     }
 
     private fun stopRecognition() {

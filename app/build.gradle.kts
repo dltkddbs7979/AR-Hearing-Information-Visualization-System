@@ -42,7 +42,7 @@ android {
         compose = true
     }
     androidResources {
-        noCompress += "onnx"
+        noCompress += listOf("onnx", "task")
     }
     packaging {
         jniLibs {
@@ -80,6 +80,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.face.detection)
+    implementation(libs.mediapipe.vision)
     implementation(libs.kotlinx.coroutines.android)
     implementation(files("libs/sherpa-onnx-1.12.15.aar"))
     implementation(libs.datastore.preferences)

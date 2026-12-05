@@ -18,7 +18,6 @@ fun ArHearingApp() {
         composable("home") {
             HomeScreen(
                 onStart = { navController.navigate("conversation") },
-                onEnroll = { slot -> navController.navigate("enroll/$slot") },
                 onSettings = { navController.navigate("settings") },
             )
         }

@@ -112,6 +112,8 @@ class FaceTracker(
         track.mouthOpenness = openness
         track.mouthWidthPx = detection.mouthWidthPx
         track.mouthPointCount = detection.mouthPointCount
+        track.mar = detection.mar
+        track.jawOpen = detection.jawOpen
     }
 
     private fun pairCost(trackBox: BoundingBox, detectionBox: BoundingBox, distanceLimit: Float): Double {
@@ -133,6 +135,8 @@ class FaceTracker(
         var mouthOpenness: Float = 0f,
         var mouthWidthPx: Float = 0f,
         var mouthPointCount: Int = 0,
+        var mar: Float = 0f,
+        var jawOpen: Float = -1f,
     ) {
         fun toFaceTrack(): FaceTrack {
             val active = state == TrackState.ACTIVE
@@ -150,6 +154,8 @@ class FaceTracker(
                 mouthOpenness = mouthOpenness,
                 mouthWidthPx = mouthWidthPx,
                 mouthPointCount = mouthPointCount,
+                mar = mar,
+                jawOpen = jawOpen,
             )
         }
     }

@@ -54,7 +54,7 @@ class KnownSpeakerTest {
     fun similarMouthsWithoutAClearPitchStayUnassigned() {
         val decision = gate.update(
             people,
-            listOf(talking(11L, 0.2f), talking(22L, 0.18f)),
+            listOf(talking(11L, 0.2f), talking(22L, 0.19f)),
             pitchHz = null,
             now = 0L,
         )
@@ -63,6 +63,19 @@ class KnownSpeakerTest {
         val match = enrolledMatch(speechId = 1L, decision = decision, handoffTrackId = null, now = 0L)
         assertEquals(MatchingStatus.AMBIGUOUS, match.matchingStatus)
         assertNull(match.trackId)
+    }
+
+    @Test
+    fun theLouderMouthWinsWhenTheOtherIsOnlyPartlyOpen() {
+        val decision = gate.update(
+            people,
+            listOf(talking(11L, 0.2f), talking(22L, 0.14f)),
+            pitchHz = null,
+            now = 0L,
+        )
+        assertEquals(false, decision.overlap)
+        assertEquals(11L, decision.trackId)
+        assertEquals(1L, decision.personId)
     }
 
     @Test

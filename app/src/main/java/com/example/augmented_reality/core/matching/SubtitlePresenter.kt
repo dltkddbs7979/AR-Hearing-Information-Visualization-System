@@ -12,6 +12,26 @@ class SubtitlePresenter(
     private val followLerp: Float = 0.45f,
 ) {
     private val items = LinkedHashMap<Long, Item>()
+    private var frozenSerial = -1L
+
+    /** 진행 중인 자막을 그 자리에 최종본으로 남기고, 같은 발화의 다음 단어는 새 자막으로 받는다. */
+    fun freeze(speechId: Long, now: Long) {
+        val item = items.remove(speechId) ?: return
+        val frozenId = frozenSerial--
+        items[frozenId] = Item(
+            speechId = frozenId,
+            text = item.text,
+            trackId = item.trackId,
+            isGlobal = item.isGlobal,
+            isFinal = true,
+            screenX = item.screenX,
+            screenY = item.screenY,
+            targetX = item.targetX,
+            targetY = item.targetY,
+            updatedAt = now,
+            status = item.status,
+        )
+    }
 
     fun onSpeech(
         segment: SpeechSegment,
@@ -42,6 +62,7 @@ class SubtitlePresenter(
                 status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus,
             )
         } else {
+            val attachNow = useSpeaker && (existing.isGlobal || existing.trackId != speakerFace.trackId)
             existing.text = segment.recognizedText
             existing.trackId = if (useSpeaker) speakerFace.trackId else null
             existing.isGlobal = !useSpeaker
@@ -50,7 +71,12 @@ class SubtitlePresenter(
             existing.targetY = targetY
             existing.updatedAt = now
             existing.status = if (useSpeaker) MatchingStatus.MATCHED else match.matchingStatus
-            stepTowardTarget(existing)
+            if (attachNow) {
+                existing.screenX = targetX
+                existing.screenY = targetY
+            } else {
+                stepTowardTarget(existing)
+            }
         }
         trimOldFinals()
     }

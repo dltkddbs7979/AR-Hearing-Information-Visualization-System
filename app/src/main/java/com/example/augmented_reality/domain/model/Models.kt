@@ -69,6 +69,8 @@ data class FaceTrack(
     val mouthMotionScore: Float = 0f,
     val mouthQuality: Float = 0f,
     val mouthSustained: Boolean = false,
+    val mar: Float = 0f,
+    val jawOpen: Float = -1f,
 )
 
 data class SpeechSegment(
@@ -128,6 +130,7 @@ data class SpeakerMatch(
     val matchingConfidence: Float,
     val matchingTimestamp: Long,
     val matchingStatus: MatchingStatus,
+    val previousTrackId: Long? = null,
 )
 
 data class SubtitleAnchor(
@@ -179,7 +182,7 @@ data class ActiveSpeakerConfig(
     val switchMargin: Float = 0.18f,
     val switchHoldMs: Long = 500L,
     val historyMs: Long = 2_500L,
-    val analysisIntervalMs: Long = 120L,
+    val analysisIntervalMs: Long = 70L,
 )
 
 data class MatchingWeights(
@@ -228,6 +231,7 @@ data class FrameStats(
     val mirrored: Boolean = false,
     val timestamp: Long = 0L,
     val faceCount: Int = 0,
+    val detector: String = "",
 )
 
 enum class DirectionCapability {
@@ -271,7 +275,16 @@ data class RecognitionStatus(
     val micConflict: Boolean = false,
     val backend: String = "SpeechRecognizer",
     val partialLatencyMs: Long = -1L,
+    val finalLatencyMs: Long = -1L,
+    val onDevicePartialMs: Long = -1L,
+    val servicePartialMs: Long = -1L,
     val utteranceOpen: Boolean = false,
+    val restartCount: Int = 0,
+    val lastError: String = "",
+    val engine: String = "",
+    val segmentedSession: Boolean = false,
+    val partialText: String = "",
+    val finalText: String = "",
 )
 
 enum class VoiceCue {
@@ -314,4 +327,6 @@ data class Detection(
     val mouthOpenness: Float? = null,
     val mouthWidthPx: Float = 0f,
     val mouthPointCount: Int = 0,
+    val mar: Float = 0f,
+    val jawOpen: Float = -1f,
 )

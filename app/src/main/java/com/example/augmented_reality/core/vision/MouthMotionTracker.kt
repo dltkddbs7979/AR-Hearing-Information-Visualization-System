@@ -88,8 +88,16 @@ class MouthMotionTracker(
         val shift = hypot(face.centerX - state.lastX, face.centerY - state.lastY) / faceSize
         val delta = abs(face.mouthOpenness - state.openness)
         val gated = if (shift > config.headMotionShiftRatio) delta * 0.25f else delta
+        state.steps.addLast(Step(now, gated))
+        val cutoff = now - WINDOW_MS
+        while (state.steps.size > 1 && state.steps.first().time < cutoff) {
+            state.steps.removeFirst()
+        }
+        var sum = 0f
+        for (step in state.steps) sum += step.delta
+        val windowed = sum / state.steps.size
         val alpha = config.motionSmoothing
-        state.smoothedMotion += alpha * (gated - state.smoothedMotion)
+        state.smoothedMotion += alpha * (windowed - state.smoothedMotion)
         state.openness = face.mouthOpenness
         state.lastX = face.centerX
         state.lastY = face.centerY
@@ -116,5 +124,12 @@ class MouthMotionTracker(
         var lastY: Float = 0f,
         var lastTimestamp: Long = 0L,
         var initialized: Boolean = false,
+        val steps: ArrayDeque<Step> = ArrayDeque(),
     )
+
+    private class Step(val time: Long, val delta: Float)
+
+    private companion object {
+        const val WINDOW_MS = 450L
+    }
 }

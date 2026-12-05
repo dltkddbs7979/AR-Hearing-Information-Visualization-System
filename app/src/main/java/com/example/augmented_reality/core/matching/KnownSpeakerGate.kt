@@ -81,7 +81,9 @@ class KnownSpeakerGate(
         val loudest = talking.firstOrNull()
         val quieter = talking.getOrNull(1)
         val bothTalking = loudest != null && quieter != null &&
-            quieter.face.mouthMotion >= loudest.face.mouthMotion * 0.85f
+            loudest.face.sustained && quieter.face.sustained &&
+            quieter.face.mouthMotion >= 0.12f &&
+            quieter.face.mouthMotion >= loudest.face.mouthMotion * 0.92f
         val pitchPick = clearPitchPick(talking)
         val voicedFace = voicePersonId?.let { assignment[it] }
         if (bothTalking && pitchPick == null && voicedFace == null) {

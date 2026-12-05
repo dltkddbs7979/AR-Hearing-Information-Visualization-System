@@ -3,6 +3,7 @@ package com.example.augmented_reality
 import com.example.augmented_reality.core.audio.DirectionCapabilityDecider
 import com.example.augmented_reality.core.matching.SpeakerMatchingEngine
 import com.example.augmented_reality.core.matching.SubtitlePresenter
+import com.example.augmented_reality.core.matching.continuedUtterance
 import com.example.augmented_reality.domain.model.AudioDirection
 import com.example.augmented_reality.domain.model.BoundingBox
 import com.example.augmented_reality.domain.model.DirectionCapability
@@ -10,6 +11,7 @@ import com.example.augmented_reality.domain.model.EstimationMethod
 import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.MatchingStatus
 import com.example.augmented_reality.domain.model.MatchingWeights
+import com.example.augmented_reality.domain.model.SpeakerMatch
 import com.example.augmented_reality.domain.model.SpeechSegment
 import com.example.augmented_reality.domain.model.TrackState
 import com.example.augmented_reality.domain.model.ViewGeometry
@@ -117,6 +119,28 @@ class SpeakerMatchingTest {
         presenter.onFaces(listOf(face(4, 70f, screenX = 90f, screenY = 100f)), now = 2_100L)
         assertEquals(90f, presenter.snapshot(2_100L).first().screenX, 0.01f)
         assertTrue(presenter.snapshot(3_200L).isEmpty())
+    }
+
+    @Test
+    fun frozenCaptionKeepsTheSpokenPrefixAndContinuesWithNewWords() {
+        val presenter = SubtitlePresenter(finalTtlMs = 4_000L, followLerp = 1f)
+        val geometry = ViewGeometry(100, 100, 0, 200f, 400f, mirrored = false)
+        val faces = listOf(face(4, 40f, screenX = 50f, screenY = 80f))
+        val match = SpeakerMatch(
+            speechId = 3L,
+            trackId = 4L,
+            matchingConfidence = 0.8f,
+            matchingTimestamp = 2_000L,
+            matchingStatus = MatchingStatus.MATCHED,
+        )
+        presenter.onSpeech(speech(), match, faces, geometry, now = 2_000L)
+        presenter.freeze(3L, now = 2_100L)
+        val suffix = continuedUtterance("안녕하세요 다음 문장", "안녕하세요")
+        presenter.onSpeech(speech().copy(recognizedText = suffix!!), match, faces, geometry, now = 2_200L)
+        val shown = presenter.snapshot(2_200L)
+        assertEquals(listOf("안녕하세요", "다음 문장"), shown.map { it.text })
+        assertEquals(null, continuedUtterance("안녕하세요", "안녕하세요"))
+        assertEquals("다른 말", continuedUtterance("다른 말", "안녕하세요"))
     }
 
     @Test

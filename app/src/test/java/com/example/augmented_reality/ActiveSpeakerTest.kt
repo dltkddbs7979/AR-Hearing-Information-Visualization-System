@@ -1,6 +1,7 @@
 package com.example.augmented_reality
 
 import com.example.augmented_reality.core.matching.ActiveSpeakerMatcher
+import com.example.augmented_reality.core.matching.immediateTalker
 import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.core.matching.VoiceActivityWindow
 import com.example.augmented_reality.core.matching.VoiceWindowSnapshot
@@ -24,6 +25,20 @@ import org.junit.Test
 class ActiveSpeakerTest {
     private val config = ActiveSpeakerConfig()
     private val matcher = ActiveSpeakerMatcher(config)
+
+    @Test
+    fun aMovingMouthGetsTheCaptionBeforeTheScoreWindowFills() {
+        val quiet = face(1).copy(mouthMotionScore = 0.01f, mouthSustained = false)
+        val talking = face(2).copy(mouthMotionScore = 0.06f, mouthSustained = false)
+        assertEquals(2L, immediateTalker(listOf(quiet, talking)))
+    }
+
+    @Test
+    fun twoMovingMouthsAreNotClaimedEarly() {
+        val left = face(1).copy(mouthMotionScore = 0.1f)
+        val right = face(2).copy(mouthMotionScore = 0.09f)
+        assertNull(immediateTalker(listOf(left, right)))
+    }
 
     @Test
     fun oneTalkingFaceIsAnchored() {
@@ -155,12 +170,46 @@ class ActiveSpeakerTest {
     @Test
     fun aHeldExpressionDoesNotStaySustained() {
         val tracker = MouthMotionTracker(config)
-        val openings = floatArrayOf(0.05f, 0.32f, 0.32f, 0.32f, 0.32f)
+        val openings = FloatArray(12) { index -> if (index == 0) 0.05f else 0.32f }
         var faces = emptyList<FaceTrack>()
         openings.forEachIndexed { index, openness ->
             faces = tracker.annotate(listOf(rawFace(openness, index * 120L)), index * 120L)
         }
         assertTrue(!faces.first().mouthSustained)
+    }
+
+    @Test
+    fun aSentenceThatChangesSpeakerIsNotGivenToEitherFace() {
+        val samples = List(6) { index ->
+            TimedMouthSample(
+                trackId = if (index < 3) 1L else 2L,
+                timestamp = 1_000L + index * 200L,
+                motion = 0.24f,
+                quality = 0.8f,
+                sustained = true,
+            )
+        }
+        val decision = matcher.match(
+            request(
+                start = 1_000L,
+                end = 2_200L,
+                now = 2_200L,
+                faces = listOf(face(1), face(2)),
+                samples = samples,
+            ),
+        )
+        assertEquals(MatchingStatus.AMBIGUOUS, decision.matchingStatus)
+        assertNull(decision.trackId)
+    }
+
+    @Test
+    fun mediapipeLipRatioIgnoresFaceSize() {
+        val narrow = lipPoints(width = 40f, gap = 8f)
+        val wide = lipPoints(width = 80f, gap = 16f)
+        val small = MouthGeometry.mediapipeMar(narrow)!!
+        val large = MouthGeometry.mediapipeMar(wide)!!
+        assertEquals(small.openness, large.openness, 0.001f)
+        assertTrue(MouthGeometry.openness(small.openness, jawOpen = 0.4f) > small.openness * 0.4f)
     }
 
     @Test
@@ -279,4 +328,21 @@ class ActiveSpeakerTest {
         mouthWidthPx = 30f,
         mouthPointCount = 16,
     )
+
+    private fun lipPoints(width: Float, gap: Float): List<MouthPoint> {
+        val points = MutableList(468) { MouthPoint(0f, 0f) }
+        val left = 100f
+        val right = left + width
+        val midX = (left + right) / 2f
+        val upper = 40f
+        points[78] = MouthPoint(left, upper)
+        points[308] = MouthPoint(right, upper)
+        points[13] = MouthPoint(midX, upper)
+        points[14] = MouthPoint(midX, upper + gap)
+        points[82] = MouthPoint(midX - 4f, upper)
+        points[87] = MouthPoint(midX - 4f, upper + gap)
+        points[312] = MouthPoint(midX + 4f, upper)
+        points[317] = MouthPoint(midX + 4f, upper + gap)
+        return points
+    }
 }
