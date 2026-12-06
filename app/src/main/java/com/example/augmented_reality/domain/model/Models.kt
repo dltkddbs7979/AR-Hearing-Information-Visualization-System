@@ -170,7 +170,9 @@ data class AppSettings(
     val directionEstimationEnabled: Boolean = false,
     val debugMode: Boolean = false,
     val studyLogEnabled: Boolean = false,
-    val captionHoldMs: Long = 5_000L,
+    val captionHoldMs: Long = 6_000L,
+    val speakerJudge: com.example.augmented_reality.core.matching.SpeakerJudgeMode =
+        com.example.augmented_reality.core.matching.SpeakerJudgeMode.FUSION,
 )
 
 data class ActiveSpeakerConfig(

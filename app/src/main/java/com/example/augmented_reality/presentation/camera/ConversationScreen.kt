@@ -54,7 +54,6 @@ import com.example.augmented_reality.domain.model.EstimationMethod
 import com.example.augmented_reality.domain.model.MatchingStatus
 import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.presentation.overlay.ArOverlay
-import com.example.augmented_reality.presentation.overlay.SubtitleBubble
 import com.example.augmented_reality.presentation.theme.Amber
 import com.example.augmented_reality.presentation.theme.Coral
 import com.example.augmented_reality.presentation.theme.Ink
@@ -71,7 +70,7 @@ fun ConversationScreen(
     val orientation = LocalConfiguration.current.orientation
     val landscape = orientation == Configuration.ORIENTATION_LANDSCAPE
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    var showDebug by remember { mutableStateOf(ui.settings.debugMode) }
+    val showDebug = ui.settings.debugMode
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
     val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
         PackageManager.PERMISSION_GRANTED
@@ -205,15 +204,6 @@ fun ConversationScreen(
                     fontSize = 13.sp,
                 )
             }
-            ui.anchors.filter { it.isGlobal }.forEach { anchor ->
-                SubtitleBubble(
-                    text = anchor.text,
-                    isFinal = anchor.isFinal,
-                    fontSizeSp = ui.settings.fontSizeSp,
-                    backgroundAlpha = ui.settings.backgroundAlpha,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             if (ui.recognition.recoverable) {
                 Button(onClick = viewModel::retryRecognition) {
                     Text(stringResource(R.string.retry_recognition))
@@ -254,45 +244,13 @@ fun ConversationScreen(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.project_title),
-                color = Color.White,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .background(Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = viewModel::beginPairing,
-                    shape = RoundedCornerShape(12.dp),
-                    color = Ink.copy(alpha = 0.55f),
-                    contentColor = Color.White,
-                ) {
-                    Text(
-                        text = "연결",
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                Surface(
-                    onClick = { showDebug = !showDebug },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (showDebug) Amber else Ink.copy(alpha = 0.55f),
-                    contentColor = if (showDebug) Color(0xFF2A1D00) else Color.White,
-                ) {
-                    Text(
-                        text = "디버그",
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
             if (cameraGranted) {
                 Surface(
                     onClick = viewModel::toggleCamera,
+                    modifier = Modifier.padding(end = if (landscape) 36.dp else 0.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = if (ui.camera.frontCamera) Amber else Ink.copy(alpha = 0.55f),
                     contentColor = if (ui.camera.frontCamera) Color(0xFF2A1D00) else Color.White,
@@ -305,7 +263,6 @@ fun ConversationScreen(
                 }
             }
         }
-    }
     }
 }
 

@@ -1,6 +1,8 @@
 package com.example.augmented_reality
 
 import com.example.augmented_reality.core.matching.CaptionDirector
+import com.example.augmented_reality.core.matching.SpeakerJudgeMode
+import com.example.augmented_reality.core.matching.VoiceHint
 import com.example.augmented_reality.core.matching.SubtitlePresenter
 import com.example.augmented_reality.core.recognition.ClovaTranscriptParser
 import com.example.augmented_reality.domain.model.BoundingBox
@@ -20,6 +22,72 @@ import org.junit.Test
 
 class CaptionDirectorTest {
     private val director = CaptionDirector()
+
+    @Test
+    fun aConfidentVoiceStaysWhenAnotherMouthOpens() {
+        val lips = talking(2L, 0L, 900L)
+        val hint = VoiceHint(
+            ran = true,
+            trackId = 1L,
+            confidence = 0.7f,
+            margin = 0.3f,
+            unknown = false,
+            overlap = false,
+            shortUtterance = false,
+        )
+        val placed = director.accept(
+            speech(1, 0L, 800L, "안녕하세요"),
+            lips,
+            hint,
+            SpeakerJudgeMode.FUSION,
+        )
+        assertEquals(1L, placed.single().trackId)
+    }
+
+    @Test
+    fun anUncertainVoiceFallsBackToTheMovingMouth() {
+        val lips = talking(2L, 0L, 900L)
+        val hint = VoiceHint(
+            ran = true,
+            trackId = null,
+            confidence = 0f,
+            margin = 0.02f,
+            unknown = true,
+            overlap = false,
+            shortUtterance = false,
+            bestScore = 0.40f,
+        )
+        val placed = director.accept(
+            speech(1, 0L, 800L, "안녕하세요"),
+            lips,
+            hint,
+            SpeakerJudgeMode.FUSION,
+        )
+        assertEquals(2L, placed.single().trackId)
+    }
+
+    @Test
+    fun aClearlyDifferentVoiceIsNotGivenToEitherFace() {
+        val lips = talking(2L, 0L, 900L)
+        val hint = VoiceHint(
+            ran = true,
+            trackId = null,
+            confidence = 0f,
+            margin = 0.04f,
+            unknown = true,
+            overlap = false,
+            shortUtterance = false,
+            bestScore = 0.12f,
+            evidence = 4,
+        )
+        val placed = director.accept(
+            speech(1, 0L, 800L, "안녕하세요"),
+            lips,
+            hint,
+            SpeakerJudgeMode.FUSION,
+        )
+        assertEquals(2L, placed.single().trackId)
+    }
 
     @Test
     fun lateResultStaysOnTheFaceThatSpoke() {
@@ -77,11 +145,10 @@ class CaptionDirectorTest {
     }
 
     @Test
-    fun uncertainMouthsAreNotAssigned() {
+    fun uncertainMouthsStayOnAFace() {
         val lips = talking(1L, 0L, 900L) + talking(2L, 0L, 900L)
         val placed = director.accept(speech(1, 0L, 800L, "겹친 말"), lips).single()
-        assertNull(placed.trackId)
-        assertEquals(MatchingStatus.AMBIGUOUS, placed.status)
+        assertEquals(1L, placed.trackId)
     }
 
     @Test
@@ -145,7 +212,9 @@ class CaptionDirectorTest {
         presenter.onFaces(listOf(second), 1_200L)
         assertEquals(1L, presenter.snapshot(1_200L).single().trackId)
         presenter.onFaces(listOf(second), 2_300L)
-        assertTrue(presenter.snapshot(2_300L).single().isGlobal)
+        val parked = presenter.snapshot(2_300L).single()
+        assertEquals(1L, parked.trackId)
+        assertFalse(parked.isGlobal)
     }
 
     private fun speech(

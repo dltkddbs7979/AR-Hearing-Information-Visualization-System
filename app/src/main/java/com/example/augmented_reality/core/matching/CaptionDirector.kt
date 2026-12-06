@@ -38,7 +38,12 @@ class CaptionDirector(
         switchCount = 0
     }
 
-    fun accept(segment: SpeechSegment, lips: List<TimedMouthSample>): List<PlacedCaption> {
+    fun accept(
+        segment: SpeechSegment,
+        lips: List<TimedMouthSample>,
+        voice: VoiceHint? = null,
+        mode: SpeakerJudgeMode = SpeakerJudgeMode.LIP,
+    ): List<PlacedCaption> {
         if (segment.recognizedText.isBlank()) return emptyList()
         val existing = find(segment)
         if (existing != null) {
@@ -51,7 +56,7 @@ class CaptionDirector(
             existing.updatedAt = segment.endTimestamp
             return listOf(existing.toCaption())
         }
-        val pieces = divide(segment, lips)
+        val pieces = voicePieces(segment, voice, mode) ?: divide(segment, lips)
         if (pieces.isEmpty()) {
             mappingFailures += 1
             return listOf(store(segment, trackId = null, confidence = 0f, status = MatchingStatus.AMBIGUOUS))
@@ -108,6 +113,15 @@ class CaptionDirector(
         }
     }
 
+    private fun voicePieces(segment: SpeechSegment, voice: VoiceHint?, mode: SpeakerJudgeMode): List<Piece>? {
+        if (mode == SpeakerJudgeMode.LIP || voice == null || !voice.ran) return null
+        if (voice.overlap || voice.shortUtterance) return null
+        val trackId = voice.trackId ?: return null
+        return listOf(
+            Piece(trackId, voice.confidence, MatchingStatus.MATCHED, segment.recognizedText, segment.audioSpeakerId),
+        )
+    }
+
     private fun divide(segment: SpeechSegment, lips: List<TimedMouthSample>): List<Piece> {
         val label = segment.audioSpeakerId?.takeIf { it.isNotBlank() }
         val sessionKey = if (label == null) null else "${segment.sessionId}|$label"
@@ -135,10 +149,9 @@ class CaptionDirector(
                         Piece(track, 0.8f, MatchingStatus.MATCHED, text, label)
                     }.filter { it.text.isNotBlank() }
                 }
-                return emptyList()
             }
         }
-        val winner = dominant(lips, start, end) ?: return emptyList()
+        val winner = dominant(lips, start, end) ?: anyMouth(lips, start, end) ?: return emptyList()
         remember(sessionKey, winner.trackId)
         return listOf(Piece(winner.trackId, winner.confidence, MatchingStatus.MATCHED, segment.recognizedText, label))
     }
@@ -171,6 +184,18 @@ class CaptionDirector(
         if (to - from >= timing.switchHoldMs && span < timing.switchHoldMs) return null
         val confidence = best.value / (best.value + second).coerceAtLeast(0.01f)
         return Winner(best.key, confidence.coerceIn(0f, 1f))
+    }
+
+    private fun anyMouth(lips: List<TimedMouthSample>, from: Long, to: Long): Winner? {
+        val widenedFrom = from - 600L
+        val widenedTo = to + 200L
+        val totals = HashMap<Long, Float>()
+        for (sample in lips) {
+            if (sample.timestamp !in widenedFrom..widenedTo) continue
+            totals[sample.trackId] = (totals[sample.trackId] ?: 0f) + sample.motion
+        }
+        val best = totals.entries.maxByOrNull { it.value } ?: return null
+        return Winner(best.key, 0.45f)
     }
 
     private fun remember(sessionKey: String?, trackId: Long) {

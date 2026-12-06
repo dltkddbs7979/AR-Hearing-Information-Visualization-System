@@ -51,6 +51,7 @@ class ClovaSpeechRepository @Inject constructor(
     val voice: StateFlow<VoiceActivity> = _voice
 
     var onFatal: ((String) -> Unit)? = null
+    @Volatile var pcmListener: ((ByteArray, Long) -> Unit)? = null
 
     private val running = AtomicBoolean(false)
     private val userStop = AtomicBoolean(false)
@@ -139,11 +140,14 @@ class ClovaSpeechRepository @Inject constructor(
             publishStatus(RecognitionPhase.LISTENING, "CLOVA Speech 듣는 중")
             var seq = 1
             sendChunk(requests, preRoll.pcm, seq++)
-            val buffer = ByteArray(SAMPLE_RATE * 2 / 10)
+            val buffer = ByteArray(SAMPLE_RATE * 2 / 25)
             while (running.get()) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
-                sendChunk(requests, buffer.copyOf(read), seq++)
+                val piece = buffer.copyOf(read)
+                sendChunk(requests, piece, seq++)
+                val heardAt = clock.elapsedRealtimeMs()
+                pcmListener?.invoke(piece, heardAt)
             }
             requests.onCompleted()
         } catch (error: Exception) {

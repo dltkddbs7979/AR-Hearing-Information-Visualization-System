@@ -30,6 +30,7 @@ interface SpeechRecognitionRepository {
     fun updateLanguage(languageTag: String)
     fun retry()
     fun cutUtterance()
+    fun setPcmListener(listener: ((ByteArray, Long) -> Unit)?) {}
 }
 
 interface AudioDirectionRepository {

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.augmented_reality.core.matching.SpeakerJudgeMode
 import com.example.augmented_reality.domain.model.AppSettings
 import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.domain.repository.SettingsRepository
@@ -38,6 +39,7 @@ class SettingsRepositoryImpl @Inject constructor(
             prefs[KEY_DEBUG] = updated.debugMode
             prefs[KEY_STUDY] = updated.studyLogEnabled
             prefs[KEY_HOLD] = updated.captionHoldMs.coerceIn(2_000L, 12_000L)
+            prefs[KEY_JUDGE] = updated.speakerJudge.name
         }
     }
 
@@ -54,7 +56,12 @@ class SettingsRepositoryImpl @Inject constructor(
             directionEstimationEnabled = this[KEY_DIRECTION] ?: false,
             debugMode = this[KEY_DEBUG] ?: false,
             studyLogEnabled = this[KEY_STUDY] ?: false,
-            captionHoldMs = this[KEY_HOLD] ?: 5_000L,
+            captionHoldMs = this[KEY_HOLD] ?: 6_000L,
+            speakerJudge = when (this[KEY_JUDGE]) {
+                SpeakerJudgeMode.LIP.name -> SpeakerJudgeMode.LIP
+                SpeakerJudgeMode.VOICE.name -> SpeakerJudgeMode.VOICE
+                else -> SpeakerJudgeMode.FUSION
+            },
         )
     }
 
@@ -67,5 +74,6 @@ class SettingsRepositoryImpl @Inject constructor(
         val KEY_DEBUG = booleanPreferencesKey("debug_mode")
         val KEY_STUDY = booleanPreferencesKey("study_log")
         val KEY_HOLD = longPreferencesKey("caption_hold_ms")
+        val KEY_JUDGE = stringPreferencesKey("speaker_judge")
     }
 }

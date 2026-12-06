@@ -9,7 +9,7 @@ data class CaptionTiming(
     val lipWindowMs: Long = 350L,
     val switchHoldMs: Long = 200L,
     val preRollMs: Long = 300L,
-    val speechEndMs: Long = 400L,
+    val speechEndMs: Long = 200L,
     val ownerSliceMs: Long = 400L,
     val lipArchiveMs: Long = 10_000L,
     val captionHoldMs: Long = 5_000L,

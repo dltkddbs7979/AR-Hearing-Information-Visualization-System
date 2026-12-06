@@ -35,7 +35,14 @@ class NeuralSpeakers @Inject constructor(
         SpeakerModel(SpeakerScores.WESPEAKER, "wespeaker.onnx"),
     )
     private val extractors = LinkedHashMap<String, SpeakerEmbeddingExtractor>()
+    private val liveExtractors = LinkedHashMap<String, SpeakerEmbeddingExtractor>()
     private var prepared = false
+
+    fun embedModel(modelId: String, samples: FloatArray): FloatArray {
+        if (samples.size < 8_000) return FloatArray(0)
+        val extractor = liveExtractor(modelId) ?: return FloatArray(0)
+        return runCatching { compute(extractor, samples) }.getOrDefault(FloatArray(0))
+    }
 
     fun embed(samples: FloatArray): Map<String, FloatArray> {
         ensureLoaded()
@@ -108,6 +115,27 @@ class NeuralSpeakers @Inject constructor(
                 extractors[model.id] = extractor
             }
             prepared = true
+        }
+    }
+
+    private fun liveExtractor(modelId: String): SpeakerEmbeddingExtractor? {
+        synchronized(liveExtractors) {
+            liveExtractors[modelId]?.let { return it }
+            val model = models.firstOrNull { it.id == modelId } ?: return null
+            val file = copyAsset(model.fileName) ?: return null
+            val extractor = runCatching {
+                SpeakerEmbeddingExtractor(
+                    assetManager = null,
+                    config = SpeakerEmbeddingExtractorConfig(
+                        model = file.absolutePath,
+                        numThreads = 1,
+                        debug = false,
+                        provider = "cpu",
+                    ),
+                )
+            }.getOrNull() ?: return null
+            liveExtractors[modelId] = extractor
+            return extractor
         }
     }
 

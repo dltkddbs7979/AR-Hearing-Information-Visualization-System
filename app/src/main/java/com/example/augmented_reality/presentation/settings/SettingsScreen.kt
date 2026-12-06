@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.augmented_reality.core.matching.SpeakerJudgeMode
 import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.presentation.theme.Ink
 import com.example.augmented_reality.presentation.theme.Panel
@@ -96,6 +97,30 @@ fun SettingsScreen(
             onValueChange = viewModel::setCaptionHoldSeconds,
             valueRange = 2f..12f,
         )
+        SectionTitle("화자 판별")
+        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = settings.speakerJudge == SpeakerJudgeMode.LIP,
+                onClick = { viewModel.setSpeakerJudge(SpeakerJudgeMode.LIP) },
+                label = { Text("입술") },
+            )
+            FilterChip(
+                selected = settings.speakerJudge == SpeakerJudgeMode.VOICE,
+                onClick = { viewModel.setSpeakerJudge(SpeakerJudgeMode.VOICE) },
+                label = { Text("목소리") },
+            )
+            FilterChip(
+                selected = settings.speakerJudge == SpeakerJudgeMode.FUSION,
+                onClick = { viewModel.setSpeakerJudge(SpeakerJudgeMode.FUSION) },
+                label = { Text("목소리+입술") },
+            )
+        }
+        Text(
+            "따로 등록하지 않습니다. 한 사람만 말하는 구간을 대화 중에 기억하고, 같은 목소리가 반복될수록 그 얼굴에 더 가중치를 둡니다. 앱을 닫으면 지워집니다. 한국어 인식 음성은 기존처럼 CLOVA Speech로 전송됩니다.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(12.dp))
         SectionTitle("음성 인식 언어")
         Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             FilterChip(

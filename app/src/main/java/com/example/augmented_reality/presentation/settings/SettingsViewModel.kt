@@ -2,6 +2,7 @@ package com.example.augmented_reality.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.augmented_reality.core.matching.SpeakerJudgeMode
 import com.example.augmented_reality.domain.model.AppSettings
 import com.example.augmented_reality.domain.model.SubtitleMode
 import com.example.augmented_reality.domain.repository.SettingsRepository
@@ -36,6 +37,8 @@ class SettingsViewModel @Inject constructor(
     fun setStudyLog(enabled: Boolean) = update { it.copy(studyLogEnabled = enabled) }
 
     fun setCaptionHoldSeconds(seconds: Float) = update { it.copy(captionHoldMs = (seconds * 1_000f).toLong()) }
+
+    fun setSpeakerJudge(mode: SpeakerJudgeMode) = update { it.copy(speakerJudge = mode) }
 
     private fun update(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch { settingsRepository.update(transform) }

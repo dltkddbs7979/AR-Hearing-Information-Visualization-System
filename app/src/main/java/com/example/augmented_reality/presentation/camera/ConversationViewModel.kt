@@ -15,7 +15,12 @@ import com.example.augmented_reality.core.matching.SpeakerDecision
 import com.example.augmented_reality.core.matching.SubtitlePresenter
 import com.example.augmented_reality.core.matching.VisualMatchRequest
 import com.example.augmented_reality.core.matching.VoiceActivityWindow
+import com.example.augmented_reality.core.matching.AdaptiveVoices
 import com.example.augmented_reality.core.matching.CaptionDirector
+import com.example.augmented_reality.core.matching.SpeakerJudgeMode
+import com.example.augmented_reality.core.matching.VoiceHint
+import com.example.augmented_reality.core.matching.VoiceJudge
+import com.example.augmented_reality.data.audio.LiveVoiceMonitor
 import com.example.augmented_reality.core.matching.continuedUtterance
 import com.example.augmented_reality.core.matching.enrolledMatch
 import com.example.augmented_reality.core.matching.immediateTalker
@@ -35,7 +40,6 @@ import com.example.augmented_reality.domain.model.DirectionCapability
 import com.example.augmented_reality.domain.model.FaceTrack
 import com.example.augmented_reality.domain.model.FrameStats
 import com.example.augmented_reality.domain.model.RecognitionStatus
-import com.example.augmented_reality.domain.model.MatchingStatus
 import com.example.augmented_reality.domain.model.SpeakerMatch
 import com.example.augmented_reality.domain.model.SpeechSegment
 import com.example.augmented_reality.domain.model.SubtitleAnchor
@@ -117,11 +121,17 @@ class ConversationViewModel @Inject constructor(
     private val peopleStore: KnownPeopleStore,
     private val neural: NeuralSpeakers,
     private val studyLog: StudyLog,
+    private val liveVoice: LiveVoiceMonitor,
 ) : ViewModel() {
     private val presenter = SubtitlePresenter()
     private val captionDirector = CaptionDirector()
     private val pairingTiming = com.example.augmented_reality.core.matching.CaptionTiming()
     private val voiceWindow = VoiceActivityWindow()
+    private val voices = AdaptiveVoices()
+    private var learnedUntil = 0L
+    private var voiceLearnJob: kotlinx.coroutines.Job? = null
+    private var captionsArmed = true
+    private var sessionMode = SpeakerJudgeMode.FUSION
     private val gate = KnownSpeakerGate()
     private val people = ArrayList<KnownPerson>()
     private val _ui = MutableStateFlow(ConversationUiState())
@@ -169,6 +179,7 @@ class ConversationViewModel @Inject constructor(
                 val modeChanged = settings.subtitleMode != latestSettings.subtitleMode
                 presenter.finalTtlMs = settings.captionHoldMs.coerceIn(2_000L, 12_000L)
                 latestSettings = settings
+                sessionMode = settings.speakerJudge
                 if (languageChanged) speech.updateLanguage(settings.languageTag)
                 if (directionChanged) audio.setEnabled(settings.directionEstimationEnabled)
                 if (modeChanged) {
@@ -274,7 +285,104 @@ class ConversationViewModel @Inject constructor(
         matchSpeaker.resetVisual()
         gate.reset()
         people.clear()
+        voices.clear()
+        learnedUntil = 0L
+        captionsArmed = true
+        sessionMode = latestSettings.speakerJudge
+        speech.setPcmListener { pcm, at -> liveVoice.offer(pcm, at) }
+        liveVoice.stop()
+        liveVoice.warmup()
+        liveVoice.start()
+        startVoiceLearning()
         beginWithoutEnrollment()
+    }
+
+    private fun startVoiceLearning() {
+        voiceLearnJob?.cancel()
+        voiceLearnJob = viewModelScope.launch {
+            while (true) {
+                delay(300)
+                if (sessionMode == SpeakerJudgeMode.LIP) continue
+                val now = clock.elapsedRealtimeMs()
+                for (shot in liveVoice.snapshots()) {
+                    if (shot.endMs <= learnedUntil) continue
+                    if (now - shot.endMs < 400L) break
+                    learnVoice(shot)
+                    learnedUntil = maxOf(learnedUntil, shot.endMs)
+                }
+            }
+        }
+    }
+
+    private fun learnVoice(shot: LiveVoiceMonitor.Snapshot) {
+        if (shot.embedding.isEmpty() || shot.voicedMs < 800L) return
+        val lips = facesRepository.recentMouth(shot.startMs)
+        val totals = HashMap<Long, Float>()
+        for (sample in lips) {
+            if (sample.timestamp !in shot.startMs..shot.endMs || sample.motion < 0.08f) continue
+            totals[sample.trackId] = (totals[sample.trackId] ?: 0f) + sample.motion
+        }
+        val ranked = totals.entries.sortedByDescending { it.value }
+        val best = ranked.firstOrNull() ?: return
+        val second = ranked.getOrNull(1)?.value ?: 0f
+        if (best.value < 0.4f) return
+        if (second > best.value * 0.55f) return
+        voices.observe(best.key, shot.embedding)
+    }
+
+    private fun voiceHint(segment: SpeechSegment, lips: List<com.example.augmented_reality.domain.model.TimedMouthSample>): VoiceHint? {
+        if (sessionMode == SpeakerJudgeMode.LIP || !voices.usable()) return null
+        val shots = liveVoice.snapshots().filter { it.endMs >= segment.startTimestamp && it.startMs <= segment.endTimestamp }
+        if (shots.isEmpty()) {
+            return VoiceHint(
+                ran = false,
+                trackId = null,
+                confidence = 0f,
+                margin = 0f,
+                unknown = true,
+                overlap = false,
+                shortUtterance = segment.endTimestamp - segment.startTimestamp < 800L,
+                evidence = voices.strongest(),
+            )
+        }
+        val totals = HashMap<Long, Float>()
+        val counts = HashMap<Long, Int>()
+        for (shot in shots) {
+            for ((trackId, score) in voices.score(shot.embedding)) {
+                totals[trackId] = (totals[trackId] ?: 0f) + score
+                counts[trackId] = (counts[trackId] ?: 0) + 1
+            }
+        }
+        val scores = totals.mapValues { (trackId, sum) -> sum / (counts[trackId] ?: 1) }
+        val overlap = mouthOverlap(lips, segment.startTimestamp, segment.endTimestamp)
+        val evidence = voices.strongest()
+        val early = evidence < 4
+        return VoiceJudge.decide(
+            mode = sessionMode,
+            scores = scores,
+            voicedMs = shots.maxOf { it.voicedMs },
+            overlap = overlap,
+            minScore = if (early) 0.55f else VoiceJudge.MIN_SCORE,
+            minMargin = if (early) 0.12f else VoiceJudge.MIN_MARGIN,
+        ).copy(evidence = evidence)
+    }
+
+    private fun mouthOverlap(
+        lips: List<com.example.augmented_reality.domain.model.TimedMouthSample>,
+        start: Long,
+        end: Long,
+    ): Boolean {
+        val totals = HashMap<Long, Float>()
+        for (sample in lips) {
+            if (sample.timestamp !in start..end || sample.motion < 0.08f) continue
+            totals[sample.trackId] = (totals[sample.trackId] ?: 0f) + sample.motion
+        }
+        return totals.values.count { it >= 0.4f } >= 2
+    }
+
+    private fun voiceDebug(): String {
+        val ready = if (liveVoice.modelReady) "CAM++" else "모델 없음"
+        return "judge=$sessionMode $ready infer=${liveVoice.lastInferMs}ms ${liveVoice.lastDetail} voices=${voices.debug()}"
     }
 
     fun enrollForegroundFace() {
@@ -434,7 +542,11 @@ class ConversationViewModel @Inject constructor(
 
     override fun onCleared() {
         enrollJob?.cancel()
+        voiceLearnJob?.cancel()
         voiceCapture.stopLive()
+        speech.setPcmListener(null)
+        liveVoice.stop()
+        voices.clear()
         speech.stop()
         audio.stop()
         camera.shutdown()
@@ -448,14 +560,13 @@ class ConversationViewModel @Inject constructor(
             reposition()
             return
         }
-        if (!geometry.isValid) {
-            publishGlobal(segment)
-            return
-        }
+        if (!captionsArmed) return
+        if (!geometry.isValid) return
         lastAlignedKey = key
         val now = segment.endTimestamp
         val faces = screenFaces(geometry)
-        val placed = captionDirector.accept(segment, facesRepository.recentMouth(segment.startTimestamp - 10_000L))
+        val lips = facesRepository.recentMouth(segment.startTimestamp - 10_000L)
+        val placed = captionDirector.accept(segment, lips, voiceHint(segment, lips), sessionMode)
         var match: SpeakerMatch? = null
         for (caption in placed) {
             val shown = segment.copy(
@@ -491,7 +602,7 @@ class ConversationViewModel @Inject constructor(
                 namesByTrack = latestDecision.namesByTrack,
                 activeSpeakerName = people.firstOrNull { person -> person.id == latestDecision.personId }?.name.orEmpty(),
                 matchReadout = readout(latestDecision),
-                captionDebug = captionDirector.debugLine(),
+                captionDebug = captionDirector.debugLine() + "\n" + voiceDebug(),
             )
         }
     }
@@ -719,35 +830,6 @@ class ConversationViewModel @Inject constructor(
 
     private fun mouthRatio(face: FaceTrack): Float {
         return if (face.boundingBox.height > 1f) face.mouthWidthPx / face.boundingBox.height else 0f
-    }
-
-    private fun publishGlobal(segment: SpeechSegment) {
-        val now = segment.endTimestamp
-        val fallback = ViewGeometry(
-            analysisWidth = 1,
-            analysisHeight = 1,
-            rotationDegrees = 0,
-            viewWidth = viewWidth.coerceAtLeast(2f),
-            viewHeight = viewHeight.coerceAtLeast(2f),
-            mirrored = false,
-        )
-        val match = SpeakerMatch(
-            speechId = segment.speechId,
-            trackId = null,
-            matchingConfidence = 0f,
-            matchingTimestamp = now,
-            matchingStatus = MatchingStatus.NO_FACE,
-        )
-        presenter.onSpeech(segment, match, emptyList(), fallback, now)
-        _ui.update {
-            it.copy(
-                anchors = presenter.snapshot(now),
-                match = match,
-                settings = latestSettings,
-                voice = latestVoice,
-                frameStats = latestStats,
-            )
-        }
     }
 
     private fun reposition() {

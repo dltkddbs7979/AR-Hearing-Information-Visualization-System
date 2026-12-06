@@ -100,6 +100,10 @@ class SelectingSpeechRepository @Inject constructor(
         androidSpeech.cutUtterance()
     }
 
+    override fun setPcmListener(listener: ((ByteArray, Long) -> Unit)?) {
+        clova.pcmListener = listener
+    }
+
     private fun useAndroid(reason: String) {
         usingClova.set(false)
         clova.onFatal = null

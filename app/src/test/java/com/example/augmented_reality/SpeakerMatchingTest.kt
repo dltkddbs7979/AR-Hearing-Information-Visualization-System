@@ -122,6 +122,23 @@ class SpeakerMatchingTest {
     }
 
     @Test
+    fun wordsGrowInsideOneBoxThenTheNextSentenceReplacesIt() {
+        val presenter = SubtitlePresenter(finalTtlMs = 4_000L, followLerp = 1f)
+        val geometry = ViewGeometry(100, 100, 0, 200f, 400f, mirrored = false)
+        val faces = listOf(face(4, 40f, screenX = 50f, screenY = 80f))
+        val first = SpeakerMatch(1L, 4L, 0.8f, 1_000L, MatchingStatus.MATCHED)
+        presenter.onSpeech(speech().copy(speechId = 1L, recognizedText = "안녕"), first, faces, geometry, now = 1_000L)
+        val second = first.copy(speechId = 2L)
+        presenter.onSpeech(speech().copy(speechId = 2L, recognizedText = "하세요"), second, faces, geometry, now = 1_200L)
+        assertEquals(listOf("안녕하세요"), presenter.snapshot(1_200L).map { it.text })
+        val third = first.copy(speechId = 3L)
+        presenter.onSpeech(speech().copy(speechId = 3L, recognizedText = "네"), third, faces, geometry, now = 3_000L)
+        val shown = presenter.snapshot(3_000L)
+        assertEquals(1, shown.size)
+        assertEquals("네", shown.single().text)
+    }
+
+    @Test
     fun frozenCaptionKeepsTheSpokenPrefixAndContinuesWithNewWords() {
         val presenter = SubtitlePresenter(finalTtlMs = 4_000L, followLerp = 1f)
         val geometry = ViewGeometry(100, 100, 0, 200f, 400f, mirrored = false)
@@ -138,7 +155,7 @@ class SpeakerMatchingTest {
         val suffix = continuedUtterance("안녕하세요 다음 문장", "안녕하세요")
         presenter.onSpeech(speech().copy(recognizedText = suffix!!), match, faces, geometry, now = 2_200L)
         val shown = presenter.snapshot(2_200L)
-        assertEquals(listOf("안녕하세요", "다음 문장"), shown.map { it.text })
+        assertEquals(listOf("안녕하세요 다음 문장"), shown.map { it.text })
         assertEquals(null, continuedUtterance("안녕하세요", "안녕하세요"))
         assertEquals("다른 말", continuedUtterance("다른 말", "안녕하세요"))
     }

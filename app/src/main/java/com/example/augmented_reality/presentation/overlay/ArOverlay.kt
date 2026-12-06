@@ -91,7 +91,7 @@ fun ArOverlay(
             }
         }
         SubtitleLayer(
-            anchors = anchors.filterNot { it.isGlobal },
+            anchors = anchors,
             fontSizeSp = fontSizeSp,
             backgroundAlpha = backgroundAlpha,
             bottomInsetPx = bottomInsetPx,
@@ -170,7 +170,7 @@ fun SubtitleBubble(
             border = if (borderArgb == 0) null else BorderStroke(2.dp, Color(borderArgb)),
         ) {
             Text(
-                text = if (isFinal) text else "인식 중  $text",
+                text = text,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 fontSize = fontSizeSp.sp,
                 fontWeight = if (isFinal) FontWeight.SemiBold else FontWeight.Medium,
